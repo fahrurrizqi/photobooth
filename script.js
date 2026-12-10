@@ -44,6 +44,18 @@ const resultTitle = document.getElementById('resultTitle');
 const resultText = document.getElementById('resultText');
 const resultBadge = document.getElementById('resultBadge');
 
+// Server untuk menembus jaringan berbeda (mis. data seluler vs Wi-Fi).
+// STUN cukup kalau jaringan kedua perangkat ramah; untuk jaringan yang ketat
+// dibutuhkan server TURN. Tambahkan kredensial TURN milikmu di sini, contoh dari
+// metered.ca (ada paket gratis):
+// { urls: 'turn:global.relay.metered.ca:443?transport=tcp', username: '...', credential: '...' }
+const ICE_SERVERS = [
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+    { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }
+];
+const PEER_OPTIONS = { config: { iceServers: ICE_SERVERS } };
+const CONNECT_TIMEOUT_MS = 20000;
+
 let stream = null;
 let facingMode = 'user';
 let selectedTemplate = 'classic';
@@ -60,6 +72,9 @@ let captureInProgress = false;
 let captureSequenceInProgress = false;
 let isRoomHost = false;
 let dualRenderToken = 0;
+let dualRenderRunning = false;
+let dualRenderQueued = false;
+let remoteCaptureQueue = Promise.resolve();
 
 const templateColors = {
     duo: { background: '#f6f3ec', foreground: '#151515' },
@@ -105,7 +120,7 @@ function updateCaptureProgress() {
         ? Math.min(Math.min(capturedPhotos.length, remotePhotos.length), total)
         : Math.min(getSessionPhotos().length, total);
     captureProgress.textContent = `Foto ${current}/${total}`;
-    captureBtn.disabled = !stream || captureSequenceInProgress || current >= total || (selectedMode === 'dual' && !dataConnection);
+    captureBtn.disabled = !stream || captureSequenceInProgress || current >= total || (selectedMode === 'dual' && !dataConnection?.open);
 }
 
 function makeRoomCode() {
@@ -135,20 +150,60 @@ function replaceCallTracks() {
     });
 }
 
+const CONNECTION_FAILED_MESSAGE = 'Belum bisa tersambung langsung. Jaringan kalian kemungkinan memblokir koneksi. Coba pakai Wi-Fi yang sama, atau pasang server TURN.';
+
+function watchMediaConnection(call) {
+    const connection = call.peerConnection;
+    if (!connection || connection.__watched) return;
+    connection.__watched = true;
+    const update = () => {
+        if (activeCall !== call) return;
+        const state = connection.connectionState || connection.iceConnectionState;
+        if (state === 'connected' || state === 'completed') {
+            setRoomStatus(dataConnection?.open ? 'Terhubung. Kalian bisa saling melihat dan siap foto bersama.' : 'Video tersambung. Menyiapkan jalur foto...', Boolean(dataConnection?.open));
+        } else if (state === 'failed') {
+            setRoomStatus(CONNECTION_FAILED_MESSAGE, false);
+        } else if (state === 'disconnected') {
+            setRoomStatus('Sambungan terputus sebentar, mencoba lagi...', false);
+        }
+    };
+    connection.addEventListener('connectionstatechange', update);
+    connection.addEventListener('iceconnectionstatechange', update);
+}
+
 function showRemoteStream(call) {
     activeCall = call;
+    setRoomStatus('Menyambungkan ke teman...', false);
+    watchMediaConnection(call);
     call.on('stream', remoteStream => {
+        watchMediaConnection(call);
         remoteCamera.srcObject = remoteStream;
-        remoteCamera.classList.remove('hidden');
-        setRoomStatus('Teman sudah terhubung. Kalian bisa saling melihat.', true);
+        remoteCamera.play().catch(() => {
+            remoteCamera.muted = true;
+            remoteCamera.play().catch(() => {});
+            setRoomStatus('Video teman tersambung tanpa suara. Ketuk video teman untuk menyalakan suara.', Boolean(dataConnection?.open));
+        });
     });
 }
 
+remoteCamera.addEventListener('playing', () => remoteCamera.classList.remove('hidden'));
+remoteCamera.addEventListener('click', () => {
+    remoteCamera.muted = false;
+    remoteCamera.play().catch(() => {});
+});
+
 function setupDataConnection(connection) {
     dataConnection = connection;
+    const timeout = setTimeout(() => {
+        if (dataConnection === connection && !connection.open) setRoomStatus(CONNECTION_FAILED_MESSAGE, false);
+    }, CONNECT_TIMEOUT_MS);
     connection.on('open', () => {
+        clearTimeout(timeout);
         setRoomStatus('Terhubung. Temanmu siap foto bersama.', true);
         updateCaptureProgress();
+    });
+    connection.on('error', () => {
+        if (dataConnection === connection) setRoomStatus(CONNECTION_FAILED_MESSAGE, false);
     });
     connection.on('data', async message => {
         if (message.type === 'reset') {
@@ -159,18 +214,19 @@ function setupDataConnection(connection) {
         }
         if (message.type === 'capture') {
             if (message.count && message.count !== selectedPhotoCount) setPhotoCount(message.count);
-            if (!captureInProgress && capturedPhotos.length === message.index) {
-                await capturePhoto(false, message.index, message.seconds);
-            }
+            remoteCaptureQueue = remoteCaptureQueue
+                .then(() => capturePhoto(false, message.index, message.seconds))
+                .catch(error => console.error('Gagal mengambil foto dari permintaan teman', error));
             return;
         }
         if (message.type === 'photo') {
             remotePhotos[message.index] = message.photo;
             updateCaptureProgress();
-            await renderDualResultIfReady();
+            scheduleDualRender();
         }
     });
     connection.on('close', () => {
+        clearTimeout(timeout);
         if (dataConnection !== connection) return;
         dataConnection = null;
         setRoomStatus('Koneksi teman terputus.', false);
@@ -184,7 +240,7 @@ function openPeerConnection(peerInstance, roomId, isHost) {
     peer.on('error', error => {
         if (error.type === 'unavailable-id' && isHost) {
             peerInstance.destroy();
-            openPeerConnection(new Peer(makeRoomCode()), activeRoomCode, true);
+            openPeerConnection(new Peer(makeRoomCode(), PEER_OPTIONS), activeRoomCode, true);
             return;
         }
         if (peer !== peerInstance) return;
@@ -221,7 +277,7 @@ async function createRoom() {
     createRoomBtn.disabled = true;
     joinRoomBtn.disabled = true;
     const code = makeRoomCode();
-    openPeerConnection(new Peer(code), code, true);
+    openPeerConnection(new Peer(code, PEER_OPTIONS), code, true);
 }
 
 async function joinRoom() {
@@ -240,7 +296,7 @@ async function joinRoom() {
     joinRoomBtn.disabled = true;
     createRoomBtn.disabled = true;
     setRoomStatus('Menghubungkan ke ruang teman...', false);
-    const joiningPeer = new Peer();
+    const joiningPeer = new Peer(PEER_OPTIONS);
     peer = joiningPeer;
     joiningPeer.on('open', () => {
         const call = joiningPeer.call(code, stream);
@@ -439,6 +495,23 @@ function updateDuoPanel(complete, total) {
     resultBadge.textContent = done ? 'SELESAI' : '● LIVE';
 }
 
+function scheduleDualRender() {
+    if (dualRenderRunning) {
+        dualRenderQueued = true;
+        return;
+    }
+    dualRenderRunning = true;
+    renderDualResultIfReady()
+        .catch(error => console.error('Gagal menampilkan strip berdua', error))
+        .finally(() => {
+            dualRenderRunning = false;
+            if (dualRenderQueued) {
+                dualRenderQueued = false;
+                scheduleDualRender();
+            }
+        });
+}
+
 async function renderDualResultIfReady() {
     const total = getRequiredPhotoCount();
     if (!capturedPhotos.length && !remotePhotos.some(Boolean)) return;
@@ -461,7 +534,7 @@ async function renderDualResultIfReady() {
 
 async function renderResultIfReady() {
     if (selectedMode === 'dual') {
-        await renderDualResultIfReady();
+        scheduleDualRender();
     } else if (getSessionPhotos().length >= getRequiredPhotoCount()) {
         resultImage.src = await composePhotos(getSessionPhotos());
     }
@@ -471,40 +544,46 @@ async function capturePhoto(requestRemote = true, requestedIndex = capturedPhoto
     if (!stream || captureInProgress || (!requestRemote && capturedPhotos.length !== requestedIndex)) return;
     captureInProgress = true;
     captureBtn.disabled = true;
-    setCameraMessage('Tahan pose sebentar...', 'MENGAMBIL');
-    if (selectedMode === 'dual' && requestRemote && dataConnection?.open) {
-        dataConnection.send({ type: 'capture', index: requestedIndex, seconds: countdownSeconds, count: selectedPhotoCount });
-    }
-    await runCountdown(countdownSeconds);
-    flash.classList.remove('active');
-    void flash.offsetWidth;
-    flash.classList.add('active');
-    const localPhoto = drawPhoto(camera, canvas);
-    capturedPhotos.push(localPhoto);
-    if (selectedMode === 'dual' && dataConnection?.open) {
-        dataConnection.send({ type: 'photo', index: capturedPhotos.length - 1, photo: localPhoto });
-    }
-    const photos = selectedMode === 'dual' ? capturedPhotos : getSessionPhotos();
-    updateCaptureProgress();
-    retakeBtn.disabled = false;
-    if (selectedMode === 'dual') {
-        await renderDualResultIfReady();
-        if (Math.min(capturedPhotos.length, remotePhotos.length) < getRequiredPhotoCount()) {
-            setCameraMessage(`Foto kamu tersimpan. Tunggu foto teman ${remotePhotos.length + 1}/${getRequiredPhotoCount()}.`, 'TERKIRIM');
+    try {
+        setCameraMessage('Tahan pose sebentar...', 'MENGAMBIL');
+        if (selectedMode === 'dual' && requestRemote && dataConnection?.open) {
+            dataConnection.send({ type: 'capture', index: requestedIndex, seconds: countdownSeconds, count: selectedPhotoCount });
         }
-    } else if (photos.length >= getRequiredPhotoCount()) {
-        resultImage.src = await composePhotos(photos);
-        resultTitle.textContent = 'Foto kamu sudah siap!';
-        resultText.textContent = 'Simpan foto ini ke perangkatmu atau ambil foto lainnya.';
-        downloadBtn.disabled = false;
-        resultSection.classList.remove('hidden');
-        setCameraMessage('Semua slot terisi. Foto siap diunduh.', 'SELESAI');
-        resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } else {
-        setCameraMessage(`Foto tersimpan. Lanjutkan ke foto ${photos.length + 1}/${getRequiredPhotoCount()}.`, 'LANJUT');
+        await runCountdown(countdownSeconds);
+        flash.classList.remove('active');
+        void flash.offsetWidth;
+        flash.classList.add('active');
+        const localPhoto = drawPhoto(camera, canvas);
+        capturedPhotos.push(localPhoto);
+        if (selectedMode === 'dual' && dataConnection?.open) {
+            dataConnection.send({ type: 'photo', index: capturedPhotos.length - 1, photo: localPhoto });
+        }
+        const photos = selectedMode === 'dual' ? capturedPhotos : getSessionPhotos();
+        updateCaptureProgress();
+        retakeBtn.disabled = false;
+        if (selectedMode === 'dual') {
+            scheduleDualRender();
+            if (Math.min(capturedPhotos.length, remotePhotos.length) < getRequiredPhotoCount()) {
+                setCameraMessage(`Foto kamu tersimpan. Tunggu foto teman ${remotePhotos.length + 1}/${getRequiredPhotoCount()}.`, 'TERKIRIM');
+            }
+        } else if (photos.length >= getRequiredPhotoCount()) {
+            resultImage.src = await composePhotos(photos);
+            resultTitle.textContent = 'Foto kamu sudah siap!';
+            resultText.textContent = 'Simpan foto ini ke perangkatmu atau ambil foto lainnya.';
+            downloadBtn.disabled = false;
+            resultSection.classList.remove('hidden');
+            setCameraMessage('Semua slot terisi. Foto siap diunduh.', 'SELESAI');
+            resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else {
+            setCameraMessage(`Foto tersimpan. Lanjutkan ke foto ${photos.length + 1}/${getRequiredPhotoCount()}.`, 'LANJUT');
+        }
+    } catch (error) {
+        console.error('Gagal mengambil foto', error);
+        setCameraMessage('Foto gagal diproses. Coba ambil lagi.', 'GAGAL');
+    } finally {
+        captureInProgress = false;
+        updateCaptureProgress();
     }
-    captureInProgress = false;
-    updateCaptureProgress();
 }
 
 async function captureSequence() {
