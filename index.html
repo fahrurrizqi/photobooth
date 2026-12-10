@@ -250,6 +250,20 @@
       <div class="template-grid">
 
         <button
+          class="template-card"
+          data-template="duo"
+          type="button">
+
+          <div class="template-preview">
+            <img alt="">
+          </div>
+
+          <span>Berdua</span>
+
+        </button>
+
+
+        <button
           class="template-card active"
           data-template="classic"
           type="button">
@@ -542,12 +556,18 @@
 
     <h2>Hasil Foto</h2>
 
-    <span>SELESAI</span>
+    <span id="resultBadge">SELESAI</span>
 
   </div>
 
 
   <div class="result-content">
+
+    <div class="duo-side duo-left">
+      <small>other half</small>
+      <span class="duo-star">★</span>
+      <strong id="duoHeadline">YOUR HALF IS WAITING</strong>
+    </div>
 
     <div class="result-image-wrapper">
 
@@ -558,11 +578,16 @@
     </div>
 
 
+    <div class="duo-side duo-right">
+      <strong id="duoMessage">DUA LAYAR, SATU KENANGAN</strong>
+      <div class="duo-progress" id="duoProgress"></div>
+    </div>
+
     <div class="result-actions">
 
-      <h3>Foto kamu sudah siap!</h3>
+      <h3 id="resultTitle">Foto kamu sudah siap!</h3>
 
-      <p>
+      <p id="resultText">
         Simpan foto ini ke perangkatmu
         atau ambil foto lainnya.
       </p>

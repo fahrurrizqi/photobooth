@@ -114,6 +114,26 @@ const FrameStudio = (() => {
         ctx.drawImage(image, x + (w - drawWidth) / 2, y + (h - drawHeight) / 2, drawWidth, drawHeight);
     }
 
+    function monochrome(image, w, h, scale, rand) {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(w * scale));
+        canvas.height = Math.max(1, Math.round(h * scale));
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        drawCover(ctx, image, 0, 0, canvas.width, canvas.height);
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const data = pixels.data;
+        for (let index = 0; index < data.length; index += 4) {
+            let value = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
+            value = (value - 128) * 1.15 + 128 + (rand() - 0.5) * 18;
+            value = value < 0 ? 0 : value > 255 ? 255 : value;
+            data[index] = value;
+            data[index + 1] = value;
+            data[index + 2] = value;
+        }
+        ctx.putImageData(pixels, 0, 0);
+        return canvas;
+    }
+
     function clippedPhoto(ctx, image, photo, makePath) {
         ctx.save();
         makePath();
@@ -215,6 +235,48 @@ const FrameStudio = (() => {
     // ---------- frames ----------
 
     const FRAMES = {
+        duo: {
+            padX: 26,
+            gap: 12,
+            card: { side: 0, top: 0, bottom: 0 },
+            headerHeight: o => (o.title ? 116 : 26),
+            footerHeight: o => (o.date ? 96 : 76),
+            background(ctx, L, o) {
+                ctx.fillStyle = o.bg;
+                ctx.fillRect(0, 0, L.width, L.height);
+                speckle(ctx, L.width, L.height, o.fg, Math.round(L.height * 0.5), o.rand, 0.05);
+            },
+            header(ctx, L, o) {
+                if (!o.title) return;
+                ctx.fillStyle = o.fg;
+                const title = o.title.toUpperCase();
+                const size = fitFont(ctx, title, 500, 40, s => `700 ${s}px "DM Sans", sans-serif`);
+                spacedText(ctx, title, L.width / 2, 78, size * 0.04);
+            },
+            item(ctx, image, item, index, L, o) {
+                const p = item.photo;
+                ctx.drawImage(monochrome(image, p.w, p.h, L.scale, o.rand), p.x, p.y, p.w, p.h);
+                if (o.pair) {
+                    ctx.fillStyle = o.bg;
+                    ctx.fillRect(p.x + p.w / 2 - 3, p.y, 6, p.h);
+                }
+            },
+            footer(ctx, L, o) {
+                const y = L.footerTop;
+                ctx.fillStyle = o.fg;
+                ctx.font = '700 13px "DM Sans", sans-serif';
+                const textWidth = spacedWidth(ctx, o.label, 5);
+                spacedText(ctx, o.label, L.width / 2 + 10, y + 46, 5);
+                starPath(ctx, L.width / 2 - textWidth / 2 - 8, y + 41, 7, 3);
+                ctx.fill();
+                if (o.date) {
+                    ctx.fillStyle = rgba(o.fg, 0.6);
+                    ctx.font = '500 12px "DM Sans", sans-serif';
+                    spacedText(ctx, o.date, L.width / 2, y + 72, 3);
+                }
+            }
+        },
+
         classic: {
             padX: 58,
             gap: 44,
@@ -1080,12 +1142,14 @@ const FrameStudio = (() => {
             title: (options.title || '').trim(),
             date: (options.date || '').trim(),
             label: options.label || 'PHOTOBOOTH',
+            pair: Boolean(options.pair),
             bg: options.background || '#ffffff',
             fg: options.foreground || '#111111',
             rand: seeded(Object.keys(FRAMES).indexOf(options.template) * 7919 + 17)
         };
         const L = layout(frame, images, o);
         const scale = options.scale || 2;
+        L.scale = scale;
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(L.width * scale);
         canvas.height = Math.round(L.height * scale);
@@ -1129,5 +1193,20 @@ const FrameStudio = (() => {
         return canvas;
     }
 
-    return { render, loadFonts, placeholderPhoto, templates: Object.keys(FRAMES) };
+    function placeholderPair(rightFilled = true) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 400;
+        const ctx = canvas.getContext('2d');
+        drawCover(ctx, placeholderPhoto(0), 0, 0, 320, 400);
+        if (rightFilled) {
+            drawCover(ctx, placeholderPhoto(1), 320, 0, 320, 400);
+        } else {
+            ctx.fillStyle = '#161616';
+            ctx.fillRect(320, 0, 320, 400);
+        }
+        return canvas;
+    }
+
+    return { render, loadFonts, placeholderPhoto, placeholderPair, templates: Object.keys(FRAMES) };
 })();

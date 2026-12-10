@@ -37,6 +37,12 @@ const roomCode = document.getElementById('roomCode');
 const roomCodeInput = document.getElementById('roomCodeInput');
 const joinRoomBtn = document.getElementById('joinRoomBtn');
 const muteAudioBtn = document.getElementById('muteAudioBtn');
+const duoHeadline = document.getElementById('duoHeadline');
+const duoMessage = document.getElementById('duoMessage');
+const duoProgress = document.getElementById('duoProgress');
+const resultTitle = document.getElementById('resultTitle');
+const resultText = document.getElementById('resultText');
+const resultBadge = document.getElementById('resultBadge');
 
 let stream = null;
 let facingMode = 'user';
@@ -52,8 +58,11 @@ let activeCall = null;
 let activeRoomCode = '';
 let captureInProgress = false;
 let captureSequenceInProgress = false;
+let isRoomHost = false;
+let dualRenderToken = 0;
 
 const templateColors = {
+    duo: { background: '#f6f3ec', foreground: '#151515' },
     classic: { background: '#8d0000', foreground: '#fff7ef' },
     polaroid: { background: '#f8f5ed', foreground: '#292929' },
     film: { background: '#252525', foreground: '#ffffff' },
@@ -70,6 +79,7 @@ function getRequiredPhotoCount() {
 }
 
 const templateLabels = {
+    duo: 'KITA BERDUA',
     classic: 'SENYUM HARI INI',
     polaroid: 'KENANGAN',
     film: 'PHOTOBOOTH / 2026',
@@ -207,6 +217,7 @@ async function createRoom() {
         return;
     }
     closePeer();
+    isRoomHost = true;
     createRoomBtn.disabled = true;
     joinRoomBtn.disabled = true;
     const code = makeRoomCode();
@@ -225,6 +236,7 @@ async function joinRoom() {
         return;
     }
     closePeer();
+    isRoomHost = false;
     joinRoomBtn.disabled = true;
     createRoomBtn.disabled = true;
     setRoomStatus('Menghubungkan ke ruang teman...', false);
@@ -330,7 +342,8 @@ function getFrameOptions(template = selectedTemplate, useEditorColors = true) {
         date: templateDateInput.value,
         label: hasPair && useEditorColors ? 'KITA BERDUA' : getTemplateLabel(template),
         background: colors.background,
-        foreground: colors.foreground
+        foreground: colors.foreground,
+        pair: useEditorColors ? selectedMode === 'dual' : template === 'duo'
     };
 }
 
@@ -345,11 +358,13 @@ let previewTimer = null;
 async function renderTemplatePreviews() {
     await FrameStudio.loadFonts();
     const sample = [FrameStudio.placeholderPhoto(0)];
+    const duoSample = [FrameStudio.placeholderPair(), FrameStudio.placeholderPair(), FrameStudio.placeholderPair(false)];
     templateButtons.forEach(button => {
         const template = button.dataset.template;
         const image = button.querySelector('.template-preview img');
         if (!image) return;
-        const preview = FrameStudio.render(sample, { ...getFrameOptions(template, false), scale: 0.6 });
+        const photos = template === 'duo' ? duoSample : sample;
+        const preview = FrameStudio.render(photos, { ...getFrameOptions(template, false), scale: 0.6 });
         image.src = preview.toDataURL('image/jpeg', 0.85);
     });
 }
@@ -359,59 +374,89 @@ function scheduleTemplatePreviews() {
     previewTimer = setTimeout(renderTemplatePreviews, 250);
 }
 
-function combinePair(localPhoto, remotePhoto) {
-    return Promise.all([localPhoto, remotePhoto].map(photoData => new Promise(resolve => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.src = photoData;
-    }))).then(images => {
-        const pairCanvas = document.createElement('canvas');
-        const width = 1200;
-        const height = 780;
-        pairCanvas.width = width;
-        pairCanvas.height = height;
-        const context = pairCanvas.getContext('2d');
-        context.fillStyle = '#f4f0e7';
-        context.fillRect(0, 0, width, height);
-        const targetWidth = 760;
-        images.forEach((image, index) => {
-            const x = index === 0 ? -20 : width - targetWidth + 20;
-            const ratio = Math.max(targetWidth / image.width, height / image.height);
-            const drawWidth = image.width * ratio;
-            const drawHeight = image.height * ratio;
+async function combinePair(leftPhoto, rightPhoto) {
+    const images = await Promise.all([leftPhoto, rightPhoto].map(photo => (photo ? loadImage(photo) : null)));
+    const half = 800;
+    const height = 1000;
+    const pairCanvas = document.createElement('canvas');
+    pairCanvas.width = half * 2;
+    pairCanvas.height = height;
+    const context = pairCanvas.getContext('2d');
+    images.forEach((image, index) => {
+        const x = index * half;
+        if (image) {
             context.save();
             context.beginPath();
-            if (index === 0) {
-                context.rect(0, 0, width * 0.64, height);
-            } else {
-                context.rect(width * 0.36, 0, width * 0.64, height);
-            }
+            context.rect(x, 0, half, height);
             context.clip();
-            context.drawImage(image, x + (targetWidth - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
+            const ratio = Math.max(half / image.width, height / image.height);
+            const drawWidth = image.width * ratio;
+            const drawHeight = image.height * ratio;
+            context.drawImage(image, x + (half - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
             context.restore();
-        });
-        const blend = context.createLinearGradient(width * 0.37, 0, width * 0.63, 0);
-        blend.addColorStop(0, 'rgba(244, 240, 231, 0)');
-        blend.addColorStop(0.5, 'rgba(244, 240, 231, 0.16)');
-        blend.addColorStop(1, 'rgba(244, 240, 231, 0)');
-        context.fillStyle = blend;
-        context.fillRect(width * 0.34, 0, width * 0.32, height);
-        return pairCanvas.toDataURL('image/jpeg', 0.92);
+            return;
+        }
+        context.fillStyle = '#161616';
+        context.fillRect(x, 0, half, height);
+        context.fillStyle = 'rgba(255, 255, 255, 0.42)';
+        context.textAlign = 'center';
+        context.font = '700 110px "DM Sans", sans-serif';
+        context.fillText('★', x + half / 2, height / 2 - 20);
+        context.font = '600 64px "DM Sans", sans-serif';
+        context.fillText('menunggu...', x + half / 2, height / 2 + 90);
     });
+    return pairCanvas.toDataURL('image/jpeg', 0.92);
+}
+
+function getPairPhotos(index) {
+    const local = capturedPhotos[index] || null;
+    const remote = remotePhotos[index] || null;
+    return isRoomHost ? [local, remote] : [remote, local];
+}
+
+function countCompletePairs() {
+    let complete = 0;
+    for (let index = 0; index < getRequiredPhotoCount(); index += 1) {
+        if (capturedPhotos[index] && remotePhotos[index]) complete += 1;
+    }
+    return complete;
+}
+
+function updateDuoPanel(complete, total) {
+    const done = complete >= total;
+    duoHeadline.textContent = done ? 'YOUR OTHER HALF IS HERE' : 'YOUR HALF IS WAITING';
+    duoMessage.textContent = done ? 'DUA LAYAR, SATU KENANGAN' : `${complete}/${total} FOTO BERDUA TERISI`;
+    duoProgress.replaceChildren(...Array.from({ length: total }, (_, index) => {
+        const dash = document.createElement('span');
+        if (index < complete) dash.classList.add('filled');
+        return dash;
+    }));
+    resultTitle.textContent = done ? 'Foto berdua kalian sudah siap!' : 'Strip sedang terisi...';
+    resultText.textContent = done
+        ? 'Simpan foto ini ke perangkatmu atau ambil foto lainnya.'
+        : 'Separuh yang gelap akan terisi begitu foto pasanganmu masuk.';
+    downloadBtn.disabled = !done;
+    resultBadge.textContent = done ? 'SELESAI' : '● LIVE';
 }
 
 async function renderDualResultIfReady() {
-    const pairCount = Math.min(capturedPhotos.length, remotePhotos.length);
-    if (pairCount < getRequiredPhotoCount()) return;
-    const pairPhotos = [];
-    for (let index = 0; index < getRequiredPhotoCount(); index += 1) {
-        if (!capturedPhotos[index] || !remotePhotos[index]) return;
-        pairPhotos.push(await combinePair(capturedPhotos[index], remotePhotos[index]));
+    const total = getRequiredPhotoCount();
+    if (!capturedPhotos.length && !remotePhotos.some(Boolean)) return;
+    const token = ++dualRenderToken;
+    const rows = [];
+    for (let index = 0; index < total; index += 1) {
+        rows.push(await combinePair(...getPairPhotos(index)));
     }
-    resultImage.src = await composePhotos(pairPhotos);
+    const strip = await composePhotos(rows);
+    if (token !== dualRenderToken) return;
+    resultImage.src = strip;
+    const complete = countCompletePairs();
+    updateDuoPanel(complete, total);
     resultSection.classList.remove('hidden');
-    setCameraMessage('Foto berdua selesai. Hasil siap diunduh.', 'SELESAI');
-    resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (complete >= total) {
+        setCameraMessage('Foto berdua selesai. Hasil siap diunduh.', 'SELESAI');
+        resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
 }
 
 async function renderResultIfReady() {
@@ -449,6 +494,9 @@ async function capturePhoto(requestRemote = true, requestedIndex = capturedPhoto
         }
     } else if (photos.length >= getRequiredPhotoCount()) {
         resultImage.src = await composePhotos(photos);
+        resultTitle.textContent = 'Foto kamu sudah siap!';
+        resultText.textContent = 'Simpan foto ini ke perangkatmu atau ambil foto lainnya.';
+        downloadBtn.disabled = false;
         resultSection.classList.remove('hidden');
         setCameraMessage('Semua slot terisi. Foto siap diunduh.', 'SELESAI');
         resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -485,8 +533,11 @@ function resetPhoto(notifyPartner = true) {
     if (notifyPartner && selectedMode === 'dual' && dataConnection?.open) {
         dataConnection.send({ type: 'reset', count: selectedPhotoCount });
     }
+    dualRenderToken += 1;
     capturedPhotos = [];
     remotePhotos = [];
+    downloadBtn.disabled = false;
+    resultBadge.textContent = 'SELESAI';
     resultImage.removeAttribute('src');
     resultSection.classList.add('hidden');
     setCameraMessage('Kamera aktif. Siap menangkap momen.', 'AKTIF');
@@ -538,8 +589,13 @@ templateButtons.forEach(button => button.addEventListener('click', async () => {
 modeButtons.forEach(button => button.addEventListener('click', () => {
     modeButtons.forEach(item => item.classList.remove('active'));
     button.classList.add('active');
+    const previousMode = selectedMode;
     selectedMode = button.dataset.mode;
     document.body.classList.toggle('dual-mode', selectedMode === 'dual');
+    resultSection.classList.toggle('duo-result', selectedMode === 'dual');
+    if (selectedMode === 'dual' && previousMode !== 'dual') {
+        document.querySelector('[data-template="duo"]')?.click();
+    }
     roomPanel.classList.toggle('hidden', selectedMode !== 'dual');
     if (selectedMode === 'single') {
         remoteCamera.classList.add('hidden');
