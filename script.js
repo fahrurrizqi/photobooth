@@ -94,6 +94,14 @@ function setRoomStatus(message, connected = false) {
     roomLiveDot.classList.toggle('connected', connected);
 }
 
+function closePeer() {
+    if (peer) peer.destroy();
+    peer = null;
+    dataConnection = null;
+    createRoomBtn.disabled = false;
+    joinRoomBtn.disabled = false;
+}
+
 function showRemoteStream(call) {
     call.on('stream', remoteStream => {
         remoteCamera.srcObject = remoteStream;
@@ -122,6 +130,7 @@ function setupDataConnection(connection) {
         }
     });
     connection.on('close', () => {
+        if (dataConnection !== connection) return;
         dataConnection = null;
         setRoomStatus('Koneksi teman terputus.', false);
         updateCaptureProgress();
@@ -133,9 +142,13 @@ function openPeerConnection(peerInstance, roomId, isHost) {
     activeRoomCode = roomId;
     peer.on('error', error => {
         if (error.type === 'unavailable-id' && isHost) {
+            peerInstance.destroy();
             openPeerConnection(new Peer(makeRoomCode()), activeRoomCode, true);
             return;
         }
+        if (peer !== peerInstance) return;
+        closePeer();
+        roomCodeWrap.classList.add('hidden');
         setRoomStatus('Koneksi gagal. Periksa kode dan coba lagi.', false);
     });
     peer.on('call', call => {
@@ -162,6 +175,7 @@ async function createRoom() {
         setRoomStatus('Layanan koneksi belum termuat. Muat ulang halaman.', false);
         return;
     }
+    closePeer();
     createRoomBtn.disabled = true;
     joinRoomBtn.disabled = true;
     const code = makeRoomCode();
@@ -179,16 +193,22 @@ async function joinRoom() {
         setRoomStatus('Layanan koneksi belum termuat. Muat ulang halaman.', false);
         return;
     }
+    closePeer();
     joinRoomBtn.disabled = true;
     createRoomBtn.disabled = true;
     setRoomStatus('Menghubungkan ke ruang teman...', false);
-    peer = new Peer();
-    peer.on('open', id => {
-        const call = peer.call(code, stream);
+    const joiningPeer = new Peer();
+    peer = joiningPeer;
+    joiningPeer.on('open', () => {
+        const call = joiningPeer.call(code, stream);
         showRemoteStream(call);
-        setupDataConnection(peer.connect(code));
+        setupDataConnection(joiningPeer.connect(code));
     });
-    peer.on('error', () => setRoomStatus('Ruang tidak ditemukan atau sudah ditutup.', false));
+    joiningPeer.on('error', () => {
+        if (peer !== joiningPeer) return;
+        closePeer();
+        setRoomStatus('Ruang tidak ditemukan atau sudah ditutup.', false);
+    });
 }
 
 function setCameraMessage(message, status = 'SIAP') {
