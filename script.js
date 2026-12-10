@@ -52,6 +52,18 @@ let activeRoomCode = '';
 let captureInProgress = false;
 let captureSequenceInProgress = false;
 
+const templateColors = {
+    classic: { background: '#8d0000', foreground: '#fff7ef' },
+    polaroid: { background: '#f8f5ed', foreground: '#292929' },
+    film: { background: '#252525', foreground: '#ffffff' },
+    love: { background: '#e7b7ad', foreground: '#6e3735' },
+    pastel: { background: '#f7d7df', foreground: '#76536b' },
+    floral: { background: '#f4e5ce', foreground: '#78624a' },
+    retro: { background: '#d8c4a9', foreground: '#55402e' },
+    collage: { background: '#f5eee2', foreground: '#573f32' },
+    analog: { background: '#20292a', foreground: '#ead6a1' }
+};
+
 function getRequiredPhotoCount() {
     return selectedPhotoCount;
 }
@@ -409,13 +421,6 @@ function renderTemplate(images, resolve) {
         context.lineWidth = 6;
         context.strokeRect(x + 3, y + 3, photoSize - 6, photoSize - 6);
         context.restore();
-        if (index < images.length - 1) {
-            const gapColor = {
-                polaroid: '#d8eaf0', pastel: '#fff1f3', floral: '#fff8ed', retro: '#efe0c8', collage: '#fffaf2'
-            }[selectedTemplate] || '#0b0b0b';
-            context.fillStyle = gapColor;
-            context.fillRect(x, y + photoSize, photoSize, slotGap);
-        }
     });
     const label = hasPair ? 'KITA BERDUA' : getTemplateLabel();
     if (!title && !date) addText(context, label, width / 2, height - 58, 24, foreground);
@@ -523,6 +528,11 @@ templateButtons.forEach(button => button.addEventListener('click', async () => {
     templateButtons.forEach(item => item.classList.remove('active'));
     button.classList.add('active');
     selectedTemplate = button.dataset.template;
+    const colors = templateColors[selectedTemplate];
+    if (colors) {
+        templateBackgroundInput.value = colors.background;
+        templateForegroundInput.value = colors.foreground;
+    }
     updateCaptureProgress();
     await renderResultIfReady();
 }));
