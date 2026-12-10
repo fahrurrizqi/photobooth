@@ -1,5 +1,5 @@
 
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,600&family=Caveat:wght@700&family=Great+Vibes&family=Shrikhand&family=VT323&display=swap');
 
 :root {
   --bg: #f6f4ef;
@@ -674,109 +674,23 @@ body.dual-mode .partner-upload-row {
 
 .template-preview {
   aspect-ratio: 3 / 4;
-  padding: 10px;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 8px;
-  text-align: center;
+  justify-content: center;
+  padding: 6px;
+  background: #ece8df;
+  overflow: hidden;
 }
 
-.mini-photo {
-  background: #b9b5ac;
-  flex: 1;
-  width: 100%;
-  min-height: 50px;
+.template-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  box-shadow: 0 4px 12px rgba(30, 30, 30, 0.18);
 }
 
-.classic-preview {
-  background: #8d0000;
-  color: #fff7ef;
-}
-
-.polaroid-preview {
-  background: #f8f5ed;
-  color: #292929;
-}
-
-.polaroid-preview .mini-photo {
-  background: #b8b5ac;
-}
-
-.film-preview {
-  background: #252525;
-  color: white;
-  border-left: 8px dotted #777;
-  border-right: 8px dotted #777;
-}
-
-.film-preview .mini-photo {
-  background: #b8b5ac;
-}
-
-.love-preview {
-  background: #e7b7ad;
-  color: #6e3735;
-}
-
-.love-preview .mini-photo {
-  background: #c38b83;
-}
-
-.pastel-preview {
-  background: #f7d7df;
-  color: #76536b;
-  border: 5px solid #bde3e1;
-}
-
-.pastel-preview .mini-photo {
-  background: #f0b8c8;
-}
-
-.floral-preview {
-  background: #f4e5ce;
-  color: #78624a;
-  border: 5px solid #fff8ed;
-  outline: 1px solid #c5a77f;
-}
-
-.floral-preview .mini-photo {
-  background: #d9b88b;
-}
-
-.retro-preview {
-  background: #d8c4a9;
-  color: #55402e;
-  border: 5px double #55402e;
-}
-
-.retro-preview .mini-photo {
-  background: #aa8b6d;
-}
-
-.collage-preview {
-  background: #f5eee2;
-  color: #573f32;
-  border: 5px solid #e9c6ba;
-}
-
-.collage-preview .mini-photo {
-  background: #c79f91;
-}
-
-.analog-preview {
-  background: #20292a;
-  color: #ead6a1;
-  border: 5px solid #8d7650;
-  box-shadow: inset 0 0 0 2px #101617;
-}
-
-.analog-preview .mini-photo {
-  background: #526b67;
-  border: 2px solid #b7a16b;
-  filter: contrast(1.2) saturate(0.65);
+.template-preview img:not([src]) {
+  visibility: hidden;
 }
 
 .setting-row {

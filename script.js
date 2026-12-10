@@ -60,7 +60,7 @@ const templateColors = {
     love: { background: '#e7b7ad', foreground: '#6e3735' },
     pastel: { background: '#f7d7df', foreground: '#76536b' },
     floral: { background: '#f4e5ce', foreground: '#78624a' },
-    retro: { background: '#d8c4a9', foreground: '#55402e' },
+    retro: { background: '#f3e2c0', foreground: '#4a2e1c' },
     collage: { background: '#f5eee2', foreground: '#573f32' },
     analog: { background: '#20292a', foreground: '#ead6a1' }
 };
@@ -69,8 +69,20 @@ function getRequiredPhotoCount() {
     return selectedPhotoCount;
 }
 
-function getTemplateLabel() {
-    return selectedTemplate === 'love' ? 'DENGAN CINTA' : selectedTemplate === 'film' ? 'PHOTOBOOTH / 2026' : selectedTemplate === 'pastel' ? 'GOOD VIBES' : selectedTemplate === 'floral' ? 'HAPPY DAY' : selectedTemplate === 'retro' ? 'MEMORIES' : selectedTemplate === 'collage' ? 'OUR DAY' : selectedTemplate === 'analog' ? 'MEMORIES ON AIR' : 'SENYUM HARI INI';
+const templateLabels = {
+    classic: 'SENYUM HARI INI',
+    polaroid: 'KENANGAN',
+    film: 'PHOTOBOOTH / 2026',
+    love: 'DENGAN CINTA',
+    pastel: 'GOOD VIBES',
+    floral: 'HAPPY DAY',
+    retro: 'MEMORIES',
+    collage: 'OUR DAY',
+    analog: 'MEMORIES ON AIR'
+};
+
+function getTemplateLabel(template = selectedTemplate) {
+    return templateLabels[template] || templateLabels.classic;
 }
 
 function getSessionPhotos() {
@@ -298,63 +310,53 @@ function drawPhoto(source, targetCanvas) {
     return targetCanvas.toDataURL('image/jpeg', 0.92);
 }
 
-function addText(context, text, x, y, size, color, align = 'center') {
-    context.fillStyle = color;
-    context.font = `700 ${size}px DM Sans, sans-serif`;
-    context.textAlign = align;
-    context.fillText(text, x, y);
-}
-
-function drawTemplateDecoration(context, template, width, height, foreground) {
-    context.save();
-    context.fillStyle = foreground;
-    context.strokeStyle = foreground;
-    context.globalAlpha = 0.72;
-    if (template === 'pastel') {
-        context.font = '700 30px DM Sans, sans-serif';
-        context.fillText('✦', 25, 42);
-        context.fillText('✦', width - 50, height - 35);
-    }
-    if (template === 'floral') {
-        context.font = '30px serif';
-        context.fillText('✿', 23, 42);
-        context.fillText('❀', width - 52, height - 35);
-    }
-    if (template === 'retro') {
-        context.lineWidth = 3;
-        context.strokeRect(22, 22, width - 44, height - 44);
-    }
-    if (template === 'collage') {
-        context.font = '700 30px DM Sans, sans-serif';
-        context.fillText('♥', 25, 42);
-        context.fillText('★', width - 54, 42);
-    }
-    if (template === 'analog') {
-        context.globalAlpha = 0.18;
-        context.fillStyle = '#d7d3b5';
-        for (let lineY = 0; lineY < height; lineY += 12) {
-            context.fillRect(0, lineY, width, 2);
-        }
-        context.globalAlpha = 0.7;
-        context.strokeStyle = '#b49a62';
-        context.lineWidth = 8;
-        context.strokeRect(22, 22, width - 44, height - 44);
-        context.fillStyle = foreground;
-        context.font = '700 16px DM Sans, sans-serif';
-        context.textAlign = 'left';
-        context.fillText('TV ANALOG', 40, height - 36);
-        context.textAlign = 'right';
-        context.fillText('CH 04', width - 40, height - 36);
-    }
-    context.restore();
-}
-
-function composePhotos(photoDataList) {
-    return Promise.all(photoDataList.map(photoData => new Promise(resolve => {
+function loadImage(source) {
+    return new Promise((resolve, reject) => {
         const image = new Image();
         image.onload = () => resolve(image);
-        image.src = photoData;
-    }))).then(images => new Promise(resolve => renderTemplate(images, resolve)));
+        image.onerror = reject;
+        image.src = source;
+    });
+}
+
+function getFrameOptions(template = selectedTemplate, useEditorColors = true) {
+    const hasPair = selectedMode === 'dual' || Boolean(partnerPhoto);
+    const colors = useEditorColors
+        ? { background: templateBackgroundInput.value, foreground: templateForegroundInput.value }
+        : templateColors[template];
+    return {
+        template,
+        title: templateTitleInput.value,
+        date: templateDateInput.value,
+        label: hasPair && useEditorColors ? 'KITA BERDUA' : getTemplateLabel(template),
+        background: colors.background,
+        foreground: colors.foreground
+    };
+}
+
+async function composePhotos(photoDataList) {
+    const images = await Promise.all(photoDataList.map(loadImage));
+    await FrameStudio.loadFonts();
+    return FrameStudio.render(images, getFrameOptions()).toDataURL('image/png');
+}
+
+let previewTimer = null;
+
+async function renderTemplatePreviews() {
+    await FrameStudio.loadFonts();
+    const sample = [FrameStudio.placeholderPhoto(0)];
+    templateButtons.forEach(button => {
+        const template = button.dataset.template;
+        const image = button.querySelector('.template-preview img');
+        if (!image) return;
+        const preview = FrameStudio.render(sample, { ...getFrameOptions(template, false), scale: 0.6 });
+        image.src = preview.toDataURL('image/jpeg', 0.85);
+    });
+}
+
+function scheduleTemplatePreviews() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(renderTemplatePreviews, 250);
 }
 
 function combinePair(localPhoto, remotePhoto) {
@@ -410,58 +412,6 @@ async function renderDualResultIfReady() {
     resultSection.classList.remove('hidden');
     setCameraMessage('Foto berdua selesai. Hasil siap diunduh.', 'SELESAI');
     resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-function renderTemplate(images, resolve) {
-    const width = ['film', 'pastel', 'floral', 'retro', 'analog'].includes(selectedTemplate) ? 720 : 900;
-    const hasPair = selectedMode === 'dual' || Boolean(partnerPhoto);
-    const slotGap = ['film', 'retro'].includes(selectedTemplate) ? 18 : 28;
-    const title = templateTitleInput.value.trim();
-    const date = templateDateInput.value.trim();
-    const gridTop = title || date ? 210 : 48;
-    const footerSpace = ['film', 'pastel', 'floral', 'retro', 'analog'].includes(selectedTemplate) ? 150 : 190;
-    const photoSize = Math.round(width * 0.84);
-    const photoX = Math.round((width - photoSize) / 2);
-    const height = gridTop + (images.length * photoSize) + ((images.length - 1) * slotGap) + footerSpace;
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d');
-    const background = templateBackgroundInput.value;
-    const foreground = templateForegroundInput.value;
-    context.fillStyle = background;
-    context.fillRect(0, 0, width, height);
-    if (title || date) {
-        context.fillStyle = foreground;
-        context.textAlign = 'center';
-        context.font = 'italic 76px "Playfair Display", serif';
-        if (title) context.fillText(title, width / 2, 92);
-        context.font = '500 20px DM Sans, sans-serif';
-        if (date) context.fillText(date, width / 2, 158);
-    }
-    images.forEach((item, index) => {
-        const x = photoX;
-        const y = gridTop + index * (photoSize + slotGap);
-        context.save();
-        context.beginPath();
-        context.rect(x, y, photoSize, photoSize);
-        context.clip();
-        const ratio = Math.max(photoSize / item.width, photoSize / item.height);
-        const drawWidth = item.width * ratio;
-        const drawHeight = item.height * ratio;
-        context.drawImage(item, x + (photoSize - drawWidth) / 2, y + (photoSize - drawHeight) / 2, drawWidth, drawHeight);
-        context.restore();
-        context.save();
-        context.strokeStyle = foreground;
-        context.globalAlpha = 0.9;
-        context.lineWidth = 6;
-        context.strokeRect(x + 3, y + 3, photoSize - 6, photoSize - 6);
-        context.restore();
-    });
-    const label = hasPair ? 'KITA BERDUA' : getTemplateLabel();
-    addText(context, label, width / 2, height - 58, title || date ? 15 : 24, foreground);
-    if (selectedTemplate === 'polaroid') addText(context, 'PHOTOBOOTH', width / 2, height - 20, 12, '#8b877e');
-    drawTemplateDecoration(context, selectedTemplate, width, height, foreground);
-    resolve(canvas.toDataURL('image/png'));
 }
 
 async function renderResultIfReady() {
@@ -582,6 +532,8 @@ templateButtons.forEach(button => button.addEventListener('click', async () => {
 
 [templateTitleInput, templateDateInput, templateBackgroundInput, templateForegroundInput]
     .forEach(input => input.addEventListener('input', renderResultIfReady));
+[templateTitleInput, templateDateInput]
+    .forEach(input => input.addEventListener('input', scheduleTemplatePreviews));
 
 modeButtons.forEach(button => button.addEventListener('click', () => {
     modeButtons.forEach(item => item.classList.remove('active'));
@@ -643,3 +595,4 @@ removePartnerBtn.addEventListener('click', () => {
 
 templateDateInput.value = new Date().toLocaleDateString('id-ID');
 updateCaptureProgress();
+renderTemplatePreviews();
