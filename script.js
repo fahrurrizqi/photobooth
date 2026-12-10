@@ -129,7 +129,14 @@ function setupDataConnection(connection) {
         updateCaptureProgress();
     });
     connection.on('data', async message => {
+        if (message.type === 'reset') {
+            if (message.count) setPhotoCount(message.count);
+            resetPhoto(false);
+            setCameraMessage('Teman memulai sesi foto baru.', 'AKTIF');
+            return;
+        }
         if (message.type === 'capture') {
+            if (message.count && message.count !== selectedPhotoCount) setPhotoCount(message.count);
             if (!captureInProgress && capturedPhotos.length === message.index) {
                 await capturePhoto(false, message.index, message.seconds);
             }
@@ -471,7 +478,7 @@ async function capturePhoto(requestRemote = true, requestedIndex = capturedPhoto
     captureBtn.disabled = true;
     setCameraMessage('Tahan pose sebentar...', 'MENGAMBIL');
     if (selectedMode === 'dual' && requestRemote && dataConnection?.open) {
-        dataConnection.send({ type: 'capture', index: requestedIndex, seconds: countdownSeconds });
+        dataConnection.send({ type: 'capture', index: requestedIndex, seconds: countdownSeconds, count: selectedPhotoCount });
     }
     await runCountdown(countdownSeconds);
     flash.classList.remove('active');
@@ -519,7 +526,15 @@ async function captureSequence() {
     }
 }
 
-function resetPhoto() {
+function setPhotoCount(count) {
+    selectedPhotoCount = count;
+    photoCountSelect.value = String(count);
+}
+
+function resetPhoto(notifyPartner = true) {
+    if (notifyPartner && selectedMode === 'dual' && dataConnection?.open) {
+        dataConnection.send({ type: 'reset', count: selectedPhotoCount });
+    }
     capturedPhotos = [];
     remotePhotos = [];
     resultImage.removeAttribute('src');
@@ -530,8 +545,8 @@ function resetPhoto() {
 
 startCameraBtn.addEventListener('click', startCamera);
 captureBtn.addEventListener('click', captureSequence);
-retakeBtn.addEventListener('click', resetPhoto);
-newPhotoBtn.addEventListener('click', resetPhoto);
+retakeBtn.addEventListener('click', () => resetPhoto());
+newPhotoBtn.addEventListener('click', () => resetPhoto());
 photoCountSelect.addEventListener('change', () => {
     selectedPhotoCount = Number(photoCountSelect.value);
     resetPhoto();
