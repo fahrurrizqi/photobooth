@@ -48,6 +48,7 @@ let partnerPhoto = null;
 let remotePhotos = [];
 let peer = null;
 let dataConnection = null;
+let activeCall = null;
 let activeRoomCode = '';
 let captureInProgress = false;
 let captureSequenceInProgress = false;
@@ -98,11 +99,22 @@ function closePeer() {
     if (peer) peer.destroy();
     peer = null;
     dataConnection = null;
+    activeCall = null;
     createRoomBtn.disabled = false;
     joinRoomBtn.disabled = false;
 }
 
+function replaceCallTracks() {
+    const connection = activeCall?.peerConnection;
+    if (!connection || !stream) return;
+    connection.getSenders().forEach(sender => {
+        const track = sender.track && stream.getTracks().find(item => item.kind === sender.track.kind);
+        if (track) sender.replaceTrack(track);
+    });
+}
+
 function showRemoteStream(call) {
+    activeCall = call;
     call.on('stream', remoteStream => {
         remoteCamera.srcObject = remoteStream;
         remoteCamera.classList.remove('hidden');
@@ -231,7 +243,10 @@ async function startCamera() {
             video: { facingMode, width: { ideal: 1280 }, height: { ideal: 960 } },
             audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
         });
+        const audioMuted = muteAudioBtn.classList.contains('audio-muted');
+        stream.getAudioTracks().forEach(track => { track.enabled = !audioMuted; });
         camera.srcObject = stream;
+        replaceCallTracks();
         cameraPlaceholder.classList.add('hidden');
         captureBtn.disabled = false;
         switchCameraBtn.disabled = false;
