@@ -236,7 +236,7 @@ const FrameStudio = (() => {
     ];
 
     const FRAME_TEXTS = {
-        classic: [['eyebrow', 'Teks atas', 'PHOTOBOOTH'], ['label', 'Teks bawah', 'SENYUM HARI INI'], ['number', 'Awalan nomor foto', 'No.']],
+        classic: [['eyebrow', 'Teks atas', 'PHOTOBOOTH'], ['label', 'Teks bawah', 'SENYUM HARI INI']],
         polaroid: [['caption', 'Caption foto pertama', 'kenangan'], ['stamp', 'Teks kecil', 'PHOTOBOOTH']],
         film: [['label', 'Teks bawah', 'PHOTOBOOTH / 2026'], ['edge', 'Tulisan tepi film', 'PHOTOBOOTH 400']],
         love: [['label', 'Teks bawah', 'DENGAN CINTA']],
@@ -355,7 +355,7 @@ const FrameStudio = (() => {
     const FRAMES = {
         classic: {
             padX: 58,
-            gap: 44,
+            gap: 30,
             card: { side: 0, top: 0, bottom: 0 },
             headerHeight: o => (o.title ? 190 : 104),
             footerHeight: () => 140,
@@ -398,10 +398,6 @@ const FrameStudio = (() => {
                 ctx.lineWidth = 1.2;
                 ctx.strokeRect(p.x - 9, p.y - 9, p.w + 18, p.h + 18);
                 clippedPhoto(ctx, image, p, () => { ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); });
-                ctx.fillStyle = rgba(o.fg, 0.8);
-                ctx.font = 'italic 600 13px "Playfair Display", serif';
-                ctx.textAlign = 'right';
-                ctx.fillText(`${o.t.number || ''} ${String(index + 1).padStart(2, '0')}`.trim(), p.x + p.w + 9, p.y + p.h + 28);
             },
             footer(ctx, L, o) {
                 const y = L.footerTop;
