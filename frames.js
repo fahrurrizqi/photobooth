@@ -114,7 +114,75 @@ const FrameStudio = (() => {
         ctx.drawImage(image, x + (w - drawWidth) / 2, y + (h - drawHeight) / 2, drawWidth, drawHeight);
     }
 
-    function monochrome(image, w, h, scale, rand) {
+    // ---------- filters ----------
+    // Each filter is a list of CSS filter functions, so the live camera preview
+    // (CSS) and the saved photo (pixel math below) look the same.
+
+    const FILTERS = {
+        normal: { name: 'Normal', ops: [] },
+        bw: { name: 'Hitam Putih', ops: [['grayscale', 1], ['contrast', 1.15]], grain: 14 },
+        sepia: { name: 'Sepia', ops: [['sepia', 0.85], ['contrast', 1.05]], grain: 8 },
+        vintage: { name: 'Vintage', ops: [['sepia', 0.35], ['saturate', 0.85], ['contrast', 0.9], ['brightness', 1.08]], grain: 10, vignette: 0.35 },
+        warm: { name: 'Hangat', ops: [['sepia', 0.22], ['saturate', 1.3], ['brightness', 1.04]] },
+        vivid: { name: 'Cerah', ops: [['saturate', 1.5], ['contrast', 1.12], ['brightness', 1.03]] },
+        fade: { name: 'Pudar', ops: [['contrast', 0.82], ['saturate', 0.75], ['brightness', 1.12]] },
+        drama: { name: 'Dramatis', ops: [['contrast', 1.35], ['saturate', 1.15], ['brightness', 0.95]], vignette: 0.4 },
+        noir: { name: 'Noir', ops: [['grayscale', 1], ['contrast', 1.55], ['brightness', 0.92]], grain: 18, vignette: 0.55 }
+    };
+
+    function opMatrix(name, amount) {
+        const a = amount;
+        const inv = 1 - a;
+        switch (name) {
+            case 'grayscale':
+                return [[0.2126 + 0.7874 * inv, 0.7152 - 0.7152 * inv, 0.0722 - 0.0722 * inv,
+                    0.2126 - 0.2126 * inv, 0.7152 + 0.2848 * inv, 0.0722 - 0.0722 * inv,
+                    0.2126 - 0.2126 * inv, 0.7152 - 0.7152 * inv, 0.0722 + 0.9278 * inv], [0, 0, 0]];
+            case 'sepia':
+                return [[0.393 + 0.607 * inv, 0.769 - 0.769 * inv, 0.189 - 0.189 * inv,
+                    0.349 - 0.349 * inv, 0.686 + 0.314 * inv, 0.168 - 0.168 * inv,
+                    0.272 - 0.272 * inv, 0.534 - 0.534 * inv, 0.131 + 0.869 * inv], [0, 0, 0]];
+            case 'saturate':
+                return [[0.213 + 0.787 * a, 0.715 - 0.715 * a, 0.072 - 0.072 * a,
+                    0.213 - 0.213 * a, 0.715 + 0.285 * a, 0.072 - 0.072 * a,
+                    0.213 - 0.213 * a, 0.715 - 0.715 * a, 0.072 + 0.928 * a], [0, 0, 0]];
+            case 'brightness':
+                return [[a, 0, 0, 0, a, 0, 0, 0, a], [0, 0, 0]];
+            case 'contrast': {
+                const offset = (0.5 - 0.5 * a) * 255;
+                return [[a, 0, 0, 0, a, 0, 0, 0, a], [offset, offset, offset]];
+            }
+            default:
+                return [[1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 0, 0]];
+        }
+    }
+
+    function composeOps(ops) {
+        let matrix = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        let offset = [0, 0, 0];
+        ops.forEach(([name, amount]) => {
+            const [m, o] = opMatrix(name, amount);
+            const next = [];
+            for (let row = 0; row < 3; row += 1) {
+                for (let col = 0; col < 3; col += 1) {
+                    next.push(m[row * 3] * matrix[col] + m[row * 3 + 1] * matrix[3 + col] + m[row * 3 + 2] * matrix[6 + col]);
+                }
+            }
+            offset = [0, 1, 2].map(row => m[row * 3] * offset[0] + m[row * 3 + 1] * offset[1] + m[row * 3 + 2] * offset[2] + o[row]);
+            matrix = next;
+        });
+        return { matrix, offset };
+    }
+
+    function cssFilter(key) {
+        const filter = FILTERS[key];
+        if (!filter || !filter.ops.length) return 'none';
+        return filter.ops.map(([name, amount]) => `${name}(${amount})`).join(' ');
+    }
+
+    function applyFilter(image, w, h, scale, key, rand) {
+        const filter = FILTERS[key];
+        if (!filter || (!filter.ops.length && !filter.grain && !filter.vignette)) return image;
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(w * scale));
         canvas.height = Math.max(1, Math.round(h * scale));
@@ -122,16 +190,66 @@ const FrameStudio = (() => {
         drawCover(ctx, image, 0, 0, canvas.width, canvas.height);
         const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const data = pixels.data;
-        for (let index = 0; index < data.length; index += 4) {
-            let value = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
-            value = (value - 128) * 1.15 + 128 + (rand() - 0.5) * 18;
-            value = value < 0 ? 0 : value > 255 ? 255 : value;
-            data[index] = value;
-            data[index + 1] = value;
-            data[index + 2] = value;
+        const { matrix: m, offset: o } = composeOps(filter.ops);
+        const grain = filter.grain || 0;
+        const vignette = filter.vignette || 0;
+        const cx = canvas.width / 2;
+        const cy = canvas.height / 2;
+        const maxDistance = Math.hypot(cx, cy);
+        for (let y = 0; y < canvas.height; y += 1) {
+            for (let x = 0; x < canvas.width; x += 1) {
+                const index = (y * canvas.width + x) * 4;
+                const r = data[index];
+                const g = data[index + 1];
+                const b = data[index + 2];
+                let nr = m[0] * r + m[1] * g + m[2] * b + o[0];
+                let ng = m[3] * r + m[4] * g + m[5] * b + o[1];
+                let nb = m[6] * r + m[7] * g + m[8] * b + o[2];
+                if (grain) {
+                    const noise = (rand() - 0.5) * grain;
+                    nr += noise;
+                    ng += noise;
+                    nb += noise;
+                }
+                if (vignette) {
+                    const d = Math.hypot(x - cx, y - cy) / maxDistance;
+                    const t = Math.min(1, Math.max(0, (d - 0.45) / 0.55));
+                    const factor = 1 - vignette * t * t * (3 - 2 * t);
+                    nr *= factor;
+                    ng *= factor;
+                    nb *= factor;
+                }
+                data[index] = nr < 0 ? 0 : nr > 255 ? 255 : nr;
+                data[index + 1] = ng < 0 ? 0 : ng > 255 ? 255 : ng;
+                data[index + 2] = nb < 0 ? 0 : nb > 255 ? 255 : nb;
+            }
         }
         ctx.putImageData(pixels, 0, 0);
         return canvas;
+    }
+
+    // ---------- editable texts ----------
+
+    const COMMON_TEXTS = [
+        ['title', 'Judul', 'solace'],
+        ['date', 'Tanggal', '']
+    ];
+
+    const FRAME_TEXTS = {
+        classic: [['eyebrow', 'Teks atas', 'PHOTOBOOTH'], ['label', 'Teks bawah', 'SENYUM HARI INI'], ['number', 'Awalan nomor foto', 'No.']],
+        polaroid: [['caption', 'Caption foto pertama', 'kenangan'], ['stamp', 'Teks kecil', 'PHOTOBOOTH']],
+        film: [['label', 'Teks bawah', 'PHOTOBOOTH / 2026'], ['edge', 'Tulisan tepi film', 'PHOTOBOOTH 400']],
+        love: [['label', 'Teks bawah', 'DENGAN CINTA']],
+        pastel: [['label', 'Teks label', 'GOOD VIBES']],
+        floral: [['label', 'Teks bawah', 'HAPPY DAY']],
+        retro: [['label', 'Teks bawah', 'memories']],
+        collage: [['label', 'Teks stempel', 'OUR DAY']],
+        analog: [['label', 'Teks bawah', 'MEMORIES ON AIR'], ['play', 'Tulisan layar kiri', 'PLAY'], ['channel', 'Awalan channel', 'CH']]
+    };
+
+    function textFields(template) {
+        return [...COMMON_TEXTS, ...(FRAME_TEXTS[template] || [])]
+            .map(([key, label, value]) => ({ key, label, default: value }));
     }
 
     function clippedPhoto(ctx, image, photo, makePath) {
@@ -235,48 +353,6 @@ const FrameStudio = (() => {
     // ---------- frames ----------
 
     const FRAMES = {
-        duo: {
-            padX: 26,
-            gap: 12,
-            card: { side: 0, top: 0, bottom: 0 },
-            headerHeight: o => (o.title ? 116 : 26),
-            footerHeight: o => (o.date ? 96 : 76),
-            background(ctx, L, o) {
-                ctx.fillStyle = o.bg;
-                ctx.fillRect(0, 0, L.width, L.height);
-                speckle(ctx, L.width, L.height, o.fg, Math.round(L.height * 0.5), o.rand, 0.05);
-            },
-            header(ctx, L, o) {
-                if (!o.title) return;
-                ctx.fillStyle = o.fg;
-                const title = o.title.toUpperCase();
-                const size = fitFont(ctx, title, 500, 40, s => `700 ${s}px "DM Sans", sans-serif`);
-                spacedText(ctx, title, L.width / 2, 78, size * 0.04);
-            },
-            item(ctx, image, item, index, L, o) {
-                const p = item.photo;
-                ctx.drawImage(monochrome(image, p.w, p.h, L.scale, o.rand), p.x, p.y, p.w, p.h);
-                if (o.pair) {
-                    ctx.fillStyle = o.bg;
-                    ctx.fillRect(p.x + p.w / 2 - 3, p.y, 6, p.h);
-                }
-            },
-            footer(ctx, L, o) {
-                const y = L.footerTop;
-                ctx.fillStyle = o.fg;
-                ctx.font = '700 13px "DM Sans", sans-serif';
-                const textWidth = spacedWidth(ctx, o.label, 5);
-                spacedText(ctx, o.label, L.width / 2 + 10, y + 46, 5);
-                starPath(ctx, L.width / 2 - textWidth / 2 - 8, y + 41, 7, 3);
-                ctx.fill();
-                if (o.date) {
-                    ctx.fillStyle = rgba(o.fg, 0.6);
-                    ctx.font = '500 12px "DM Sans", sans-serif';
-                    spacedText(ctx, o.date, L.width / 2, y + 72, 3);
-                }
-            }
-        },
-
         classic: {
             padX: 58,
             gap: 44,
@@ -309,7 +385,7 @@ const FrameStudio = (() => {
             header(ctx, L, o) {
                 ctx.fillStyle = rgba(o.fg, 0.75);
                 ctx.font = '700 12px "DM Sans", sans-serif';
-                spacedText(ctx, 'PHOTOBOOTH', L.width / 2, 66, 6);
+                spacedText(ctx, o.t.eyebrow || '', L.width / 2, 66, 6);
                 if (o.title) {
                     ctx.fillStyle = o.fg;
                     fitFont(ctx, o.title, 460, 66, s => `italic 600 ${s}px "Playfair Display", serif`);
@@ -325,15 +401,17 @@ const FrameStudio = (() => {
                 ctx.fillStyle = rgba(o.fg, 0.8);
                 ctx.font = 'italic 600 13px "Playfair Display", serif';
                 ctx.textAlign = 'right';
-                ctx.fillText(`No. ${String(index + 1).padStart(2, '0')}`, p.x + p.w + 9, p.y + p.h + 28);
+                ctx.fillText(`${o.t.number || ''} ${String(index + 1).padStart(2, '0')}`.trim(), p.x + p.w + 9, p.y + p.h + 28);
             },
             footer(ctx, L, o) {
                 const y = L.footerTop;
                 ctx.fillStyle = o.fg;
                 ctx.font = '700 15px "DM Sans", sans-serif';
-                const textWidth = spacedText(ctx, o.label, L.width / 2, y + 70, 6);
-                ctx.fillRect(L.width / 2 - textWidth / 2 - 56, y + 64, 38, 1.2);
-                ctx.fillRect(L.width / 2 + textWidth / 2 + 18, y + 64, 38, 1.2);
+                if (o.label) {
+                    const textWidth = spacedText(ctx, o.label, L.width / 2, y + 70, 6);
+                    ctx.fillRect(L.width / 2 - textWidth / 2 - 56, y + 64, 38, 1.2);
+                    ctx.fillRect(L.width / 2 + textWidth / 2 + 18, y + 64, 38, 1.2);
+                }
                 if (o.date) {
                     ctx.fillStyle = rgba(o.fg, 0.75);
                     ctx.font = '500 13px "DM Sans", sans-serif';
@@ -361,7 +439,7 @@ const FrameStudio = (() => {
                 } else {
                     ctx.fillStyle = rgba(o.fg, 0.5);
                     ctx.font = '700 11px "DM Sans", sans-serif';
-                    spacedText(ctx, 'PHOTOBOOTH', L.width / 2, 48, 6);
+                    spacedText(ctx, o.t.stamp || '', L.width / 2, 48, 6);
                 }
             },
             item(ctx, image, item, index, L, o) {
@@ -385,8 +463,8 @@ const FrameStudio = (() => {
                 ctx.lineWidth = 1;
                 ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
                 const caption = L.count === 1
-                    ? [o.label.toLowerCase(), o.date].filter(Boolean).join(' · ')
-                    : index === 0 ? o.label.toLowerCase()
+                    ? [o.t.caption, o.date].filter(Boolean).join(' · ')
+                    : index === 0 ? (o.t.caption || '')
                         : index === L.count - 1 && o.date ? o.date : `#${index + 1}`;
                 ctx.fillStyle = '#3a3631';
                 fitFont(ctx, caption, p.w - 20, 36, s => `700 ${s}px "Caveat", cursive`);
@@ -404,7 +482,7 @@ const FrameStudio = (() => {
             footer(ctx, L, o) {
                 ctx.fillStyle = rgba(o.fg, 0.45);
                 ctx.font = '700 11px "DM Sans", sans-serif';
-                spacedText(ctx, 'PHOTOBOOTH', L.width / 2, L.footerTop + 58, 6);
+                spacedText(ctx, o.t.stamp || '', L.width / 2, L.footerTop + 58, 6);
             }
         },
 
@@ -436,7 +514,7 @@ const FrameStudio = (() => {
                 ctx.translate(60, L.height);
                 ctx.rotate(-Math.PI / 2);
                 for (let x = 40; x < L.height - 40; x += 280) {
-                    spacedText(ctx, 'PHOTOBOOTH 400', x, 0, 3, 'left');
+                    spacedText(ctx, o.t.edge || '', x, 0, 3, 'left');
                 }
                 ctx.restore();
             },
@@ -629,12 +707,14 @@ const FrameStudio = (() => {
                 const y = L.footerTop;
                 ctx.font = '700 13px "DM Sans", sans-serif';
                 const textWidth = spacedWidth(ctx, o.label, 4);
-                roundRectPath(ctx, L.width / 2 - textWidth / 2 - 26, y + 28, textWidth + 52, 38, 19);
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-                ctx.fill();
-                ctx.strokeStyle = rgba(o.fg, 0.3);
-                ctx.lineWidth = 1.2;
-                ctx.stroke();
+                if (o.label) roundRectPath(ctx, L.width / 2 - textWidth / 2 - 26, y + 28, textWidth + 52, 38, 19);
+                if (o.label) {
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+                    ctx.fill();
+                    ctx.strokeStyle = rgba(o.fg, 0.3);
+                    ctx.lineWidth = 1.2;
+                    ctx.stroke();
+                }
                 ctx.fillStyle = o.fg;
                 spacedText(ctx, o.label, L.width / 2, y + 52, 4);
                 if (o.date) {
@@ -795,8 +875,8 @@ const FrameStudio = (() => {
             footer(ctx, L, o) {
                 const y = L.footerTop;
                 ctx.fillStyle = o.fg;
-                fitFont(ctx, o.label.toLowerCase(), 440, 34, s => `${s}px "Shrikhand", cursive`);
-                centerText(ctx, o.label.toLowerCase(), L.width / 2, y + 62);
+                fitFont(ctx, o.label, 440, 34, s => `${s}px "Shrikhand", cursive`);
+                centerText(ctx, o.label, L.width / 2, y + 62);
                 if (o.date) {
                     ctx.font = '700 13px "DM Sans", sans-serif';
                     spacedText(ctx, o.date, L.width / 2, y + 92, 5);
@@ -936,8 +1016,10 @@ const FrameStudio = (() => {
                 const textWidth = Math.min(ctx.measureText(o.label).width, 400);
                 ctx.strokeStyle = '#e0565b';
                 ctx.lineWidth = 2.5;
-                roundRectPath(ctx, -textWidth / 2 - 24, -38, textWidth + 48, 56, 10);
-                ctx.stroke();
+                if (o.label) {
+                    roundRectPath(ctx, -textWidth / 2 - 24, -38, textWidth + 48, 56, 10);
+                    ctx.stroke();
+                }
                 ctx.fillStyle = '#e0565b';
                 fitFont(ctx, o.label, 400, 38, s => `700 ${s}px "Caveat", cursive`);
                 centerText(ctx, o.label, 0, 2);
@@ -1048,9 +1130,9 @@ const FrameStudio = (() => {
                 ctx.lineTo(p.x + 26, p.y + 40);
                 ctx.closePath();
                 ctx.fill();
-                ctx.fillText('PLAY', p.x + 48, p.y + 41);
+                ctx.fillText(o.t.play || '', p.x + 48, p.y + 41);
                 ctx.textAlign = 'right';
-                ctx.fillText(`CH ${String(index + 1).padStart(2, '0')}`, p.x + p.w - 26, p.y + 41);
+                ctx.fillText(`${o.t.channel || ''} ${String(index + 1).padStart(2, '0')}`.trim(), p.x + p.w - 26, p.y + 41);
                 ctx.font = '24px "VT323", monospace';
                 ctx.textAlign = 'left';
                 ctx.fillText(o.date || `SP 0:0${index}:2${index}`, p.x + 26, p.y + p.h - 22);
@@ -1138,11 +1220,14 @@ const FrameStudio = (() => {
 
     function render(images, options) {
         const frame = FRAMES[options.template] || FRAMES.classic;
+        const defaults = Object.fromEntries(textFields(options.template).map(field => [field.key, field.default]));
+        const t = { ...defaults, ...(options.texts || {}) };
+        Object.keys(t).forEach(key => { t[key] = String(t[key] ?? '').trim(); });
         const o = {
-            title: (options.title || '').trim(),
-            date: (options.date || '').trim(),
-            label: options.label || 'PHOTOBOOTH',
-            pair: Boolean(options.pair),
+            t,
+            title: t.title,
+            date: t.date,
+            label: t.label || '',
             bg: options.background || '#ffffff',
             fg: options.foreground || '#111111',
             rand: seeded(Object.keys(FRAMES).indexOf(options.template) * 7919 + 17)
@@ -1160,9 +1245,12 @@ const FrameStudio = (() => {
         ctx.save();
         frame.header(ctx, L, o);
         ctx.restore();
+        const filterRand = seeded(4242);
         images.forEach((image, index) => {
+            const photo = L.items[index].photo;
+            const filtered = applyFilter(image, photo.w, photo.h, scale, options.filter, filterRand);
             ctx.save();
-            frame.item(ctx, image, L.items[index], index, L, o);
+            frame.item(ctx, filtered, L.items[index], index, L, o);
             ctx.restore();
         });
         ctx.save();
@@ -1193,20 +1281,7 @@ const FrameStudio = (() => {
         return canvas;
     }
 
-    function placeholderPair(rightFilled = true) {
-        const canvas = document.createElement('canvas');
-        canvas.width = 640;
-        canvas.height = 400;
-        const ctx = canvas.getContext('2d');
-        drawCover(ctx, placeholderPhoto(0), 0, 0, 320, 400);
-        if (rightFilled) {
-            drawCover(ctx, placeholderPhoto(1), 320, 0, 320, 400);
-        } else {
-            ctx.fillStyle = '#161616';
-            ctx.fillRect(320, 0, 320, 400);
-        }
-        return canvas;
-    }
+    const filters = Object.entries(FILTERS).map(([key, filter]) => ({ key, name: filter.name, css: cssFilter(key) }));
 
-    return { render, loadFonts, placeholderPhoto, placeholderPair, templates: Object.keys(FRAMES) };
+    return { render, loadFonts, placeholderPhoto, textFields, filters, cssFilter, templates: Object.keys(FRAMES) };
 })();

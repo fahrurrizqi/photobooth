@@ -6,7 +6,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PhotoBooth — Studio Foto Online</title>
   <link rel="stylesheet" href="style.css">
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 
 <body>
@@ -58,8 +57,6 @@
         playsinline
         muted>
       </video>
-
-      <video id="remoteCamera" class="remote-camera hidden" autoplay playsinline></video>
 
       <canvas id="photoCanvas"></canvas>
 
@@ -179,60 +176,27 @@
     </div>
 
 
-    <!-- MODE FOTO -->
+    <!-- FOTO GALERI -->
     <div class="customize-card mode-card">
 
-      <h3>Mode Foto</h3>
+      <h3>Foto dari Galeri</h3>
 
       <p class="small-text">
-        Foto sendiri atau satukan dengan orang terdekat dari jarak jauh.
+        Tambahkan satu foto dari galeri untuk ikut masuk ke strip.
       </p>
-
-      <div class="mode-switch" role="group" aria-label="Mode foto">
-        <button class="mode-button active" data-mode="single" type="button">
-          <span>01</span>
-          Sendiri
-        </button>
-        <button class="mode-button" data-mode="dual" type="button">
-          <span>02</span>
-          Kita berdua
-        </button>
-      </div>
-
-      <div class="room-panel hidden" id="roomPanel">
-        <div class="room-panel-heading">
-          <div>
-            <strong>Ruang foto jarak jauh</strong>
-            <p id="roomStatus">Buat ruang atau masukkan kode teman. Satu klik capture untuk kalian berdua.</p>
-          </div>
-          <span class="room-live-dot" id="roomLiveDot"></span>
-        </div>
-        <button id="createRoomBtn" class="primary-button room-button" type="button">Buat Ruang</button>
-        <div class="room-code-wrap hidden" id="roomCodeWrap">
-          <span>KODE RUANG</span>
-          <strong id="roomCode">------</strong>
-          <button id="copyRoomBtn" class="copy-room-button" type="button">Salin</button>
-        </div>
-        <button id="muteAudioBtn" class="secondary-button room-audio-button" type="button" disabled>Matikan Suara</button>
-        <div class="room-divider"><span>atau masuk dengan kode teman</span></div>
-        <div class="join-room-row">
-          <input id="roomCodeInput" maxlength="6" inputmode="text" placeholder="ABC123" aria-label="Kode ruang teman">
-          <button id="joinRoomBtn" class="secondary-button" type="button">Gabung</button>
-        </div>
-      </div>
 
       <div class="partner-upload-row">
         <label class="partner-upload" for="partnerPhotoInput">
           <span class="upload-icon">+</span>
           <span>
-            <strong>Tambahkan foto pasangan</strong>
-            <small>JPG atau PNG dari perangkat lain</small>
+            <strong>Tambahkan foto</strong>
+            <small>JPG atau PNG dari galeri</small>
           </span>
         </label>
-        <button id="removePartnerBtn" class="remove-partner-button" type="button" disabled aria-label="Hapus foto pasangan">×</button>
+        <button id="removePartnerBtn" class="remove-partner-button" type="button" disabled aria-label="Hapus foto galeri">×</button>
       </div>
       <input id="partnerPhotoInput" type="file" accept="image/*" hidden>
-      <p class="upload-status" id="uploadStatus">Belum ada foto pasangan</p>
+      <p class="upload-status" id="uploadStatus">Belum ada foto dari galeri</p>
 
     </div>
 
@@ -248,20 +212,6 @@
 
 
       <div class="template-grid">
-
-        <button
-          class="template-card"
-          data-template="duo"
-          type="button">
-
-          <div class="template-preview">
-            <img alt="">
-          </div>
-
-          <span>Berdua</span>
-
-        </button>
-
 
         <button
           class="template-card active"
@@ -393,6 +343,20 @@
     </div>
 
 
+    <!-- FILTER -->
+    <div class="customize-card">
+
+      <h3>Pilih Filter</h3>
+
+      <p class="small-text">
+        Filter langsung terlihat di kamera dan bisa diganti setelah foto diambil.
+      </p>
+
+      <div class="filter-grid" id="filterGrid"></div>
+
+    </div>
+
+
     <!-- PENGATURAN FOTO -->
     <div class="customize-card">
 
@@ -489,21 +453,13 @@
     <!-- EDITOR TEMPLATE -->
     <div class="customize-card template-editor">
 
-      <h3>Edit Template</h3>
+      <h3>Edit Teks &amp; Warna</h3>
 
-      <p class="small-text">
-        Sesuaikan tulisan dan warna hasil fotomu.
+      <p class="small-text" id="textEditorHint">
+        Ubah semua tulisan di bingkai yang kamu pilih. Kosongkan kolom untuk menyembunyikan tulisannya.
       </p>
 
-      <label class="editor-field">
-        <span>Judul</span>
-        <input id="templateTitleInput" type="text" value="solace" maxlength="24">
-      </label>
-
-      <label class="editor-field">
-        <span>Tanggal</span>
-        <input id="templateDateInput" type="text" value="" maxlength="20">
-      </label>
+      <div id="templateTextFields"></div>
 
       <div class="editor-color-row">
         <label class="editor-color-field">
@@ -556,18 +512,12 @@
 
     <h2>Hasil Foto</h2>
 
-    <span id="resultBadge">SELESAI</span>
+    <span>SELESAI</span>
 
   </div>
 
 
   <div class="result-content">
-
-    <div class="duo-side duo-left">
-      <small>other half</small>
-      <span class="duo-star">★</span>
-      <strong id="duoHeadline">YOUR HALF IS WAITING</strong>
-    </div>
 
     <div class="result-image-wrapper">
 
@@ -578,16 +528,11 @@
     </div>
 
 
-    <div class="duo-side duo-right">
-      <strong id="duoMessage">DUA LAYAR, SATU KENANGAN</strong>
-      <div class="duo-progress" id="duoProgress"></div>
-    </div>
-
     <div class="result-actions">
 
-      <h3 id="resultTitle">Foto kamu sudah siap!</h3>
+      <h3>Foto kamu sudah siap!</h3>
 
-      <p id="resultText">
+      <p>
         Simpan foto ini ke perangkatmu
         atau ambil foto lainnya.
       </p>
@@ -612,6 +557,10 @@
 
       </button>
 
+      <p class="download-hint hidden" id="downloadHint">
+        Kalau foto belum tersimpan, tekan lama foto hasil lalu pilih "Simpan Gambar".
+      </p>
+
     </div>
 
   </div>
@@ -619,6 +568,15 @@
 </section>
 
   </main>
+
+  <!-- SIMPAN MANUAL (browser di dalam aplikasi) -->
+  <div class="save-overlay hidden" id="saveOverlay" role="dialog" aria-modal="true" aria-label="Simpan foto">
+    <div class="save-overlay-inner">
+      <p>Tekan lama foto di bawah, lalu pilih <b>Simpan Gambar</b>.</p>
+      <img id="saveOverlayImage" alt="Hasil foto untuk disimpan">
+      <button id="closeSaveOverlayBtn" class="secondary-button" type="button">Tutup</button>
+    </div>
+  </div>
 
   <footer>
 

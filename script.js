@@ -13,71 +13,24 @@ const retakeBtn = document.getElementById('retakeBtn');
 const resultSection = document.getElementById('resultSection');
 const resultImage = document.getElementById('resultImage');
 const downloadBtn = document.getElementById('downloadBtn');
+const downloadHint = document.getElementById('downloadHint');
 const newPhotoBtn = document.getElementById('newPhotoBtn');
 const timerSelect = document.getElementById('timerSelect');
 const photoCountSelect = document.getElementById('photoCountSelect');
 const mirrorToggle = document.getElementById('mirrorToggle');
-const templateTitleInput = document.getElementById('templateTitleInput');
-const templateDateInput = document.getElementById('templateDateInput');
+const templateTextFields = document.getElementById('templateTextFields');
 const templateBackgroundInput = document.getElementById('templateBackgroundInput');
 const templateForegroundInput = document.getElementById('templateForegroundInput');
-const modeButtons = document.querySelectorAll('[data-mode]');
 const templateButtons = document.querySelectorAll('[data-template]');
+const filterGrid = document.getElementById('filterGrid');
 const partnerPhotoInput = document.getElementById('partnerPhotoInput');
 const uploadStatus = document.getElementById('uploadStatus');
 const removePartnerBtn = document.getElementById('removePartnerBtn');
-const remoteCamera = document.getElementById('remoteCamera');
-const roomPanel = document.getElementById('roomPanel');
-const roomStatus = document.getElementById('roomStatus');
-const roomLiveDot = document.getElementById('roomLiveDot');
-const createRoomBtn = document.getElementById('createRoomBtn');
-const copyRoomBtn = document.getElementById('copyRoomBtn');
-const roomCodeWrap = document.getElementById('roomCodeWrap');
-const roomCode = document.getElementById('roomCode');
-const roomCodeInput = document.getElementById('roomCodeInput');
-const joinRoomBtn = document.getElementById('joinRoomBtn');
-const muteAudioBtn = document.getElementById('muteAudioBtn');
-const duoHeadline = document.getElementById('duoHeadline');
-const duoMessage = document.getElementById('duoMessage');
-const duoProgress = document.getElementById('duoProgress');
-const resultTitle = document.getElementById('resultTitle');
-const resultText = document.getElementById('resultText');
-const resultBadge = document.getElementById('resultBadge');
-
-// Server untuk menembus jaringan berbeda (mis. data seluler vs Wi-Fi).
-// STUN cukup kalau jaringan kedua perangkat ramah; untuk jaringan yang ketat
-// dibutuhkan server TURN. Tambahkan kredensial TURN milikmu di sini, contoh dari
-// metered.ca (ada paket gratis):
-// { urls: 'turn:global.relay.metered.ca:443?transport=tcp', username: '...', credential: '...' }
-const ICE_SERVERS = [
-    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-    { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }
-];
-const PEER_OPTIONS = { config: { iceServers: ICE_SERVERS } };
-const CONNECT_TIMEOUT_MS = 20000;
-
-let stream = null;
-let facingMode = 'user';
-let selectedTemplate = 'classic';
-let selectedPhotoCount = Number(photoCountSelect.value);
-let selectedMode = 'single';
-let capturedPhotos = [];
-let partnerPhoto = null;
-let remotePhotos = [];
-let peer = null;
-let dataConnection = null;
-let activeCall = null;
-let activeRoomCode = '';
-let captureInProgress = false;
-let captureSequenceInProgress = false;
-let isRoomHost = false;
-let dualRenderToken = 0;
-let dualRenderRunning = false;
-let dualRenderQueued = false;
-let remoteCaptureQueue = Promise.resolve();
+const saveOverlay = document.getElementById('saveOverlay');
+const saveOverlayImage = document.getElementById('saveOverlayImage');
+const closeSaveOverlayBtn = document.getElementById('closeSaveOverlayBtn');
 
 const templateColors = {
-    duo: { background: '#f6f3ec', foreground: '#151515' },
     classic: { background: '#8d0000', foreground: '#fff7ef' },
     polaroid: { background: '#f8f5ed', foreground: '#292929' },
     film: { background: '#252525', foreground: '#ffffff' },
@@ -89,25 +42,33 @@ const templateColors = {
     analog: { background: '#20292a', foreground: '#ead6a1' }
 };
 
-function getRequiredPhotoCount() {
-    return selectedPhotoCount;
-}
+// Judul dan tanggal dipakai bersama semua bingkai; teks lain disimpan per bingkai.
+const SHARED_TEXT_KEYS = ['title', 'date'];
+const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
+const isInAppBrowser = /Instagram|FBAN|FBAV|FB_IAB|Line\/|WhatsApp|TikTok|Twitter|Snapchat|MicroMessenger/i.test(navigator.userAgent);
 
-const templateLabels = {
-    duo: 'KITA BERDUA',
-    classic: 'SENYUM HARI INI',
-    polaroid: 'KENANGAN',
-    film: 'PHOTOBOOTH / 2026',
-    love: 'DENGAN CINTA',
-    pastel: 'GOOD VIBES',
-    floral: 'HAPPY DAY',
-    retro: 'MEMORIES',
-    collage: 'OUR DAY',
-    analog: 'MEMORIES ON AIR'
-};
+let stream = null;
+let facingMode = 'user';
+let selectedTemplate = 'classic';
+let selectedFilter = 'normal';
+let selectedPhotoCount = Number(photoCountSelect.value);
+let capturedPhotos = [];
+let partnerPhoto = null;
+let captureInProgress = false;
+let captureSequenceInProgress = false;
+let sharedTexts = { title: 'solace', date: new Date().toLocaleDateString('id-ID') };
+const frameTexts = {};
+let lastResult = null;
+let renderToken = 0;
+let previewTimer = null;
+let resultTimer = null;
+let filterThumbTimer = null;
 
-function getTemplateLabel(template = selectedTemplate) {
-    return templateLabels[template] || templateLabels.classic;
+// ---------- status & progres ----------
+
+function setCameraMessage(message, status = 'SIAP') {
+    cameraStatus.textContent = status;
+    cameraNote.textContent = message;
 }
 
 function getSessionPhotos() {
@@ -115,235 +76,36 @@ function getSessionPhotos() {
 }
 
 function updateCaptureProgress() {
-    const total = getRequiredPhotoCount();
-    const current = selectedMode === 'dual'
-        ? Math.min(Math.min(capturedPhotos.length, remotePhotos.length), total)
-        : Math.min(getSessionPhotos().length, total);
+    const total = selectedPhotoCount;
+    const current = Math.min(getSessionPhotos().length, total);
     captureProgress.textContent = `Foto ${current}/${total}`;
-    captureBtn.disabled = !stream || captureSequenceInProgress || current >= total || (selectedMode === 'dual' && !dataConnection?.open);
+    captureBtn.disabled = !stream || captureSequenceInProgress || current >= total;
 }
 
-function makeRoomCode() {
-    return Math.random().toString(36).slice(2, 8).toUpperCase();
-}
-
-function setRoomStatus(message, connected = false) {
-    roomStatus.textContent = message;
-    roomLiveDot.classList.toggle('connected', connected);
-}
-
-function closePeer() {
-    if (peer) peer.destroy();
-    peer = null;
-    dataConnection = null;
-    activeCall = null;
-    createRoomBtn.disabled = false;
-    joinRoomBtn.disabled = false;
-}
-
-function replaceCallTracks() {
-    const connection = activeCall?.peerConnection;
-    if (!connection || !stream) return;
-    connection.getSenders().forEach(sender => {
-        const track = sender.track && stream.getTracks().find(item => item.kind === sender.track.kind);
-        if (track) sender.replaceTrack(track);
-    });
-}
-
-const CONNECTION_FAILED_MESSAGE = 'Belum bisa tersambung langsung. Jaringan kalian kemungkinan memblokir koneksi. Coba pakai Wi-Fi yang sama, atau pasang server TURN.';
-
-function watchMediaConnection(call) {
-    const connection = call.peerConnection;
-    if (!connection || connection.__watched) return;
-    connection.__watched = true;
-    const update = () => {
-        if (activeCall !== call) return;
-        const state = connection.connectionState || connection.iceConnectionState;
-        if (state === 'connected' || state === 'completed') {
-            setRoomStatus(dataConnection?.open ? 'Terhubung. Kalian bisa saling melihat dan siap foto bersama.' : 'Video tersambung. Menyiapkan jalur foto...', Boolean(dataConnection?.open));
-        } else if (state === 'failed') {
-            setRoomStatus(CONNECTION_FAILED_MESSAGE, false);
-        } else if (state === 'disconnected') {
-            setRoomStatus('Sambungan terputus sebentar, mencoba lagi...', false);
-        }
-    };
-    connection.addEventListener('connectionstatechange', update);
-    connection.addEventListener('iceconnectionstatechange', update);
-}
-
-function showRemoteStream(call) {
-    activeCall = call;
-    setRoomStatus('Menyambungkan ke teman...', false);
-    watchMediaConnection(call);
-    call.on('stream', remoteStream => {
-        watchMediaConnection(call);
-        remoteCamera.srcObject = remoteStream;
-        remoteCamera.play().catch(() => {
-            remoteCamera.muted = true;
-            remoteCamera.play().catch(() => {});
-            setRoomStatus('Video teman tersambung tanpa suara. Ketuk video teman untuk menyalakan suara.', Boolean(dataConnection?.open));
-        });
-    });
-}
-
-remoteCamera.addEventListener('playing', () => remoteCamera.classList.remove('hidden'));
-remoteCamera.addEventListener('click', () => {
-    remoteCamera.muted = false;
-    remoteCamera.play().catch(() => {});
-});
-
-function setupDataConnection(connection) {
-    dataConnection = connection;
-    const timeout = setTimeout(() => {
-        if (dataConnection === connection && !connection.open) setRoomStatus(CONNECTION_FAILED_MESSAGE, false);
-    }, CONNECT_TIMEOUT_MS);
-    connection.on('open', () => {
-        clearTimeout(timeout);
-        setRoomStatus('Terhubung. Temanmu siap foto bersama.', true);
-        updateCaptureProgress();
-    });
-    connection.on('error', () => {
-        if (dataConnection === connection) setRoomStatus(CONNECTION_FAILED_MESSAGE, false);
-    });
-    connection.on('data', async message => {
-        if (message.type === 'reset') {
-            if (message.count) setPhotoCount(message.count);
-            resetPhoto(false);
-            setCameraMessage('Teman memulai sesi foto baru.', 'AKTIF');
-            return;
-        }
-        if (message.type === 'capture') {
-            if (message.count && message.count !== selectedPhotoCount) setPhotoCount(message.count);
-            remoteCaptureQueue = remoteCaptureQueue
-                .then(() => capturePhoto(false, message.index, message.seconds))
-                .catch(error => console.error('Gagal mengambil foto dari permintaan teman', error));
-            return;
-        }
-        if (message.type === 'photo') {
-            remotePhotos[message.index] = message.photo;
-            updateCaptureProgress();
-            scheduleDualRender();
-        }
-    });
-    connection.on('close', () => {
-        clearTimeout(timeout);
-        if (dataConnection !== connection) return;
-        dataConnection = null;
-        setRoomStatus('Koneksi teman terputus.', false);
-        updateCaptureProgress();
-    });
-}
-
-function openPeerConnection(peerInstance, roomId, isHost) {
-    peer = peerInstance;
-    activeRoomCode = roomId;
-    peer.on('error', error => {
-        if (error.type === 'unavailable-id' && isHost) {
-            peerInstance.destroy();
-            openPeerConnection(new Peer(makeRoomCode(), PEER_OPTIONS), activeRoomCode, true);
-            return;
-        }
-        if (peer !== peerInstance) return;
-        closePeer();
-        roomCodeWrap.classList.add('hidden');
-        setRoomStatus('Koneksi gagal. Periksa kode dan coba lagi.', false);
-    });
-    peer.on('call', call => {
-        call.answer(stream);
-        showRemoteStream(call);
-    });
-    peer.on('connection', setupDataConnection);
-    peer.on('open', id => {
-        activeRoomCode = id;
-        roomCode.textContent = id;
-        roomCodeWrap.classList.remove('hidden');
-        if (isHost) setRoomStatus('Kode siap dibagikan. Menunggu teman...', false);
-    });
-}
-
-async function ensureCameraForRoom() {
-    if (!stream) await startCamera();
-    return Boolean(stream);
-}
-
-async function createRoom() {
-    if (!(await ensureCameraForRoom())) return;
-    if (!window.Peer) {
-        setRoomStatus('Layanan koneksi belum termuat. Muat ulang halaman.', false);
-        return;
-    }
-    closePeer();
-    isRoomHost = true;
-    createRoomBtn.disabled = true;
-    joinRoomBtn.disabled = true;
-    const code = makeRoomCode();
-    openPeerConnection(new Peer(code, PEER_OPTIONS), code, true);
-}
-
-async function joinRoom() {
-    const code = roomCodeInput.value.trim().toUpperCase();
-    if (code.length !== 6) {
-        setRoomStatus('Masukkan kode 6 karakter dari teman.', false);
-        return;
-    }
-    if (!(await ensureCameraForRoom())) return;
-    if (!window.Peer) {
-        setRoomStatus('Layanan koneksi belum termuat. Muat ulang halaman.', false);
-        return;
-    }
-    closePeer();
-    isRoomHost = false;
-    joinRoomBtn.disabled = true;
-    createRoomBtn.disabled = true;
-    setRoomStatus('Menghubungkan ke ruang teman...', false);
-    const joiningPeer = new Peer(PEER_OPTIONS);
-    peer = joiningPeer;
-    joiningPeer.on('open', () => {
-        const call = joiningPeer.call(code, stream);
-        showRemoteStream(call);
-        setupDataConnection(joiningPeer.connect(code));
-    });
-    joiningPeer.on('error', () => {
-        if (peer !== joiningPeer) return;
-        closePeer();
-        setRoomStatus('Ruang tidak ditemukan atau sudah ditutup.', false);
-    });
-}
-
-function setCameraMessage(message, status = 'SIAP') {
-    cameraStatus.textContent = status;
-    cameraNote.textContent = message;
-}
+// ---------- kamera ----------
 
 async function startCamera() {
     if (!navigator.mediaDevices?.getUserMedia) {
         setCameraMessage('Browser ini tidak mendukung akses kamera. Gunakan browser modern.', 'TIDAK TERSEDIA');
         return;
     }
-
     startCameraBtn.disabled = true;
     setCameraMessage('Izinkan akses kamera pada dialog browser...', 'MEMINTA IZIN');
-
     try {
         if (stream) stream.getTracks().forEach(track => track.stop());
         stream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode, width: { ideal: 1280 }, height: { ideal: 960 } },
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+            audio: false
         });
-        const audioMuted = muteAudioBtn.classList.contains('audio-muted');
-        stream.getAudioTracks().forEach(track => { track.enabled = !audioMuted; });
         camera.srcObject = stream;
-        replaceCallTracks();
         cameraPlaceholder.classList.add('hidden');
-        captureBtn.disabled = false;
         switchCameraBtn.disabled = false;
         setCameraMessage('Kamera aktif. Siap menangkap momen.', 'AKTIF');
-        muteAudioBtn.disabled = false;
         updateCaptureProgress();
+        startFilterThumbnails();
     } catch (error) {
         startCameraBtn.disabled = false;
-        muteAudioBtn.disabled = true;
-        setCameraMessage('Akses kamera atau mikrofon ditolak. Izinkan keduanya untuk koordinasi suara.', 'GAGAL');
+        setCameraMessage('Akses kamera ditolak. Izinkan kamera di pengaturan browser lalu coba lagi.', 'GAGAL');
     }
 }
 
@@ -378,6 +140,105 @@ function drawPhoto(source, targetCanvas) {
     return targetCanvas.toDataURL('image/jpeg', 0.92);
 }
 
+// ---------- teks bingkai ----------
+
+function getTexts(template = selectedTemplate) {
+    const values = {};
+    FrameStudio.textFields(template).forEach(field => {
+        if (SHARED_TEXT_KEYS.includes(field.key)) {
+            values[field.key] = sharedTexts[field.key] ?? field.default;
+        } else {
+            values[field.key] = frameTexts[template]?.[field.key] ?? field.default;
+        }
+    });
+    return values;
+}
+
+function setText(key, value) {
+    if (SHARED_TEXT_KEYS.includes(key)) {
+        sharedTexts[key] = value;
+    } else {
+        frameTexts[selectedTemplate] = { ...frameTexts[selectedTemplate], [key]: value };
+    }
+}
+
+function renderTextFields() {
+    const values = getTexts();
+    const fields = FrameStudio.textFields(selectedTemplate).map(field => {
+        const label = document.createElement('label');
+        label.className = 'editor-field';
+        const caption = document.createElement('span');
+        caption.textContent = field.label;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.maxLength = field.key === 'title' ? 24 : 30;
+        input.value = values[field.key];
+        input.placeholder = field.default || 'Kosong = disembunyikan';
+        input.addEventListener('input', () => {
+            setText(field.key, input.value);
+            scheduleResultRender();
+            scheduleTemplatePreviews();
+        });
+        label.append(caption, input);
+        return label;
+    });
+    templateTextFields.replaceChildren(...fields);
+}
+
+// ---------- filter ----------
+
+function applyCameraFilter() {
+    camera.style.filter = FrameStudio.cssFilter(selectedFilter);
+}
+
+function buildFilterGrid() {
+    const cards = FrameStudio.filters.map(filter => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'filter-card';
+        button.dataset.filter = filter.key;
+        button.classList.toggle('active', filter.key === selectedFilter);
+        const thumb = document.createElement('div');
+        thumb.className = 'filter-thumb';
+        thumb.style.filter = filter.css;
+        const name = document.createElement('span');
+        name.textContent = filter.name;
+        button.append(thumb, name);
+        button.addEventListener('click', () => {
+            selectedFilter = filter.key;
+            filterGrid.querySelectorAll('.filter-card').forEach(card => card.classList.toggle('active', card === button));
+            applyCameraFilter();
+            scheduleResultRender(0);
+        });
+        return button;
+    });
+    filterGrid.replaceChildren(...cards);
+}
+
+function updateFilterThumbnails() {
+    if (!stream || !camera.videoWidth) return;
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = 160;
+    thumbCanvas.height = 160;
+    const size = Math.min(camera.videoWidth, camera.videoHeight);
+    const context = thumbCanvas.getContext('2d');
+    if (mirrorToggle.checked) {
+        context.translate(160, 0);
+        context.scale(-1, 1);
+    }
+    context.drawImage(camera, (camera.videoWidth - size) / 2, (camera.videoHeight - size) / 2, size, size, 0, 0, 160, 160);
+    const url = `url(${thumbCanvas.toDataURL('image/jpeg', 0.7)})`;
+    filterGrid.querySelectorAll('.filter-thumb').forEach(thumb => { thumb.style.backgroundImage = url; });
+}
+
+function startFilterThumbnails() {
+    clearInterval(filterThumbTimer);
+    setTimeout(updateFilterThumbnails, 600);
+    filterThumbTimer = setInterval(updateFilterThumbnails, 3000);
+}
+
+// ---------- render hasil ----------
+
 function loadImage(source) {
     return new Promise((resolve, reject) => {
         const image = new Image();
@@ -387,195 +248,92 @@ function loadImage(source) {
     });
 }
 
-function getFrameOptions(template = selectedTemplate, useEditorColors = true) {
-    const hasPair = selectedMode === 'dual' || Boolean(partnerPhoto);
-    const colors = useEditorColors
-        ? { background: templateBackgroundInput.value, foreground: templateForegroundInput.value }
-        : templateColors[template];
+function getFrameOptions(template = selectedTemplate, forPreview = false) {
+    const colors = forPreview
+        ? templateColors[template]
+        : { background: templateBackgroundInput.value, foreground: templateForegroundInput.value };
     return {
         template,
-        title: templateTitleInput.value,
-        date: templateDateInput.value,
-        label: hasPair && useEditorColors ? 'KITA BERDUA' : getTemplateLabel(template),
+        texts: getTexts(template),
         background: colors.background,
         foreground: colors.foreground,
-        pair: useEditorColors ? selectedMode === 'dual' : template === 'duo'
+        filter: forPreview ? 'normal' : selectedFilter
     };
+}
+
+function canvasToBlob(sourceCanvas) {
+    return new Promise((resolve, reject) => {
+        sourceCanvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('Gagal membuat file foto'))), 'image/jpeg', 0.92);
+    });
 }
 
 async function composePhotos(photoDataList) {
     const images = await Promise.all(photoDataList.map(loadImage));
     await FrameStudio.loadFonts();
-    return FrameStudio.render(images, getFrameOptions()).toDataURL('image/png');
+    return FrameStudio.render(images, getFrameOptions());
 }
 
-let previewTimer = null;
+async function renderResult() {
+    const photos = getSessionPhotos();
+    if (photos.length < selectedPhotoCount) return false;
+    const token = ++renderToken;
+    const resultCanvas = await composePhotos(photos.slice(0, selectedPhotoCount));
+    const blob = await canvasToBlob(resultCanvas);
+    if (token !== renderToken) return false;
+    if (lastResult) URL.revokeObjectURL(lastResult.url);
+    lastResult = { blob, url: URL.createObjectURL(blob) };
+    resultImage.src = lastResult.url;
+    downloadBtn.disabled = false;
+    return true;
+}
+
+function scheduleResultRender(delay = 200) {
+    clearTimeout(resultTimer);
+    resultTimer = setTimeout(() => {
+        renderResult().catch(error => console.error('Gagal menampilkan hasil', error));
+    }, delay);
+}
 
 async function renderTemplatePreviews() {
     await FrameStudio.loadFonts();
     const sample = [FrameStudio.placeholderPhoto(0)];
-    const duoSample = [FrameStudio.placeholderPair(), FrameStudio.placeholderPair(), FrameStudio.placeholderPair(false)];
     templateButtons.forEach(button => {
-        const template = button.dataset.template;
         const image = button.querySelector('.template-preview img');
         if (!image) return;
-        const photos = template === 'duo' ? duoSample : sample;
-        const preview = FrameStudio.render(photos, { ...getFrameOptions(template, false), scale: 0.6 });
+        const preview = FrameStudio.render(sample, { ...getFrameOptions(button.dataset.template, true), scale: 0.6 });
         image.src = preview.toDataURL('image/jpeg', 0.85);
     });
 }
 
 function scheduleTemplatePreviews() {
     clearTimeout(previewTimer);
-    previewTimer = setTimeout(renderTemplatePreviews, 250);
+    previewTimer = setTimeout(renderTemplatePreviews, 300);
 }
 
-async function combinePair(leftPhoto, rightPhoto) {
-    const images = await Promise.all([leftPhoto, rightPhoto].map(photo => (photo ? loadImage(photo) : null)));
-    const half = 800;
-    const height = 1000;
-    const pairCanvas = document.createElement('canvas');
-    pairCanvas.width = half * 2;
-    pairCanvas.height = height;
-    const context = pairCanvas.getContext('2d');
-    images.forEach((image, index) => {
-        const x = index * half;
-        if (image) {
-            context.save();
-            context.beginPath();
-            context.rect(x, 0, half, height);
-            context.clip();
-            const ratio = Math.max(half / image.width, height / image.height);
-            const drawWidth = image.width * ratio;
-            const drawHeight = image.height * ratio;
-            context.drawImage(image, x + (half - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
-            context.restore();
-            return;
-        }
-        context.fillStyle = '#161616';
-        context.fillRect(x, 0, half, height);
-        context.fillStyle = 'rgba(255, 255, 255, 0.42)';
-        context.textAlign = 'center';
-        context.font = '700 110px "DM Sans", sans-serif';
-        context.fillText('★', x + half / 2, height / 2 - 20);
-        context.font = '600 64px "DM Sans", sans-serif';
-        context.fillText('menunggu...', x + half / 2, height / 2 + 90);
-    });
-    return pairCanvas.toDataURL('image/jpeg', 0.92);
-}
+// ---------- ambil foto ----------
 
-function getPairPhotos(index) {
-    const local = capturedPhotos[index] || null;
-    const remote = remotePhotos[index] || null;
-    return isRoomHost ? [local, remote] : [remote, local];
-}
-
-function countCompletePairs() {
-    let complete = 0;
-    for (let index = 0; index < getRequiredPhotoCount(); index += 1) {
-        if (capturedPhotos[index] && remotePhotos[index]) complete += 1;
-    }
-    return complete;
-}
-
-function updateDuoPanel(complete, total) {
-    const done = complete >= total;
-    duoHeadline.textContent = done ? 'YOUR OTHER HALF IS HERE' : 'YOUR HALF IS WAITING';
-    duoMessage.textContent = done ? 'DUA LAYAR, SATU KENANGAN' : `${complete}/${total} FOTO BERDUA TERISI`;
-    duoProgress.replaceChildren(...Array.from({ length: total }, (_, index) => {
-        const dash = document.createElement('span');
-        if (index < complete) dash.classList.add('filled');
-        return dash;
-    }));
-    resultTitle.textContent = done ? 'Foto berdua kalian sudah siap!' : 'Strip sedang terisi...';
-    resultText.textContent = done
-        ? 'Simpan foto ini ke perangkatmu atau ambil foto lainnya.'
-        : 'Separuh yang gelap akan terisi begitu foto pasanganmu masuk.';
-    downloadBtn.disabled = !done;
-    resultBadge.textContent = done ? 'SELESAI' : '● LIVE';
-}
-
-function scheduleDualRender() {
-    if (dualRenderRunning) {
-        dualRenderQueued = true;
-        return;
-    }
-    dualRenderRunning = true;
-    renderDualResultIfReady()
-        .catch(error => console.error('Gagal menampilkan strip berdua', error))
-        .finally(() => {
-            dualRenderRunning = false;
-            if (dualRenderQueued) {
-                dualRenderQueued = false;
-                scheduleDualRender();
-            }
-        });
-}
-
-async function renderDualResultIfReady() {
-    const total = getRequiredPhotoCount();
-    if (!capturedPhotos.length && !remotePhotos.some(Boolean)) return;
-    const token = ++dualRenderToken;
-    const rows = [];
-    for (let index = 0; index < total; index += 1) {
-        rows.push(await combinePair(...getPairPhotos(index)));
-    }
-    const strip = await composePhotos(rows);
-    if (token !== dualRenderToken) return;
-    resultImage.src = strip;
-    const complete = countCompletePairs();
-    updateDuoPanel(complete, total);
-    resultSection.classList.remove('hidden');
-    if (complete >= total) {
-        setCameraMessage('Foto berdua selesai. Hasil siap diunduh.', 'SELESAI');
-        resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-}
-
-async function renderResultIfReady() {
-    if (selectedMode === 'dual') {
-        scheduleDualRender();
-    } else if (getSessionPhotos().length >= getRequiredPhotoCount()) {
-        resultImage.src = await composePhotos(getSessionPhotos());
-    }
-}
-
-async function capturePhoto(requestRemote = true, requestedIndex = capturedPhotos.length, countdownSeconds = Number(timerSelect.value)) {
-    if (!stream || captureInProgress || (!requestRemote && capturedPhotos.length !== requestedIndex)) return;
+async function capturePhoto() {
+    if (!stream || captureInProgress) return;
     captureInProgress = true;
     captureBtn.disabled = true;
     try {
         setCameraMessage('Tahan pose sebentar...', 'MENGAMBIL');
-        if (selectedMode === 'dual' && requestRemote && dataConnection?.open) {
-            dataConnection.send({ type: 'capture', index: requestedIndex, seconds: countdownSeconds, count: selectedPhotoCount });
-        }
-        await runCountdown(countdownSeconds);
+        await runCountdown();
         flash.classList.remove('active');
         void flash.offsetWidth;
         flash.classList.add('active');
-        const localPhoto = drawPhoto(camera, canvas);
-        capturedPhotos.push(localPhoto);
-        if (selectedMode === 'dual' && dataConnection?.open) {
-            dataConnection.send({ type: 'photo', index: capturedPhotos.length - 1, photo: localPhoto });
-        }
-        const photos = selectedMode === 'dual' ? capturedPhotos : getSessionPhotos();
-        updateCaptureProgress();
+        capturedPhotos.push(drawPhoto(camera, canvas));
         retakeBtn.disabled = false;
-        if (selectedMode === 'dual') {
-            scheduleDualRender();
-            if (Math.min(capturedPhotos.length, remotePhotos.length) < getRequiredPhotoCount()) {
-                setCameraMessage(`Foto kamu tersimpan. Tunggu foto teman ${remotePhotos.length + 1}/${getRequiredPhotoCount()}.`, 'TERKIRIM');
-            }
-        } else if (photos.length >= getRequiredPhotoCount()) {
-            resultImage.src = await composePhotos(photos);
-            resultTitle.textContent = 'Foto kamu sudah siap!';
-            resultText.textContent = 'Simpan foto ini ke perangkatmu atau ambil foto lainnya.';
-            downloadBtn.disabled = false;
+        const taken = getSessionPhotos().length;
+        updateCaptureProgress();
+        if (taken >= selectedPhotoCount) {
+            setCameraMessage('Menyusun foto...', 'PROSES');
+            await renderResult();
             resultSection.classList.remove('hidden');
             setCameraMessage('Semua slot terisi. Foto siap diunduh.', 'SELESAI');
             resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else {
-            setCameraMessage(`Foto tersimpan. Lanjutkan ke foto ${photos.length + 1}/${getRequiredPhotoCount()}.`, 'LANJUT');
+            setCameraMessage(`Foto tersimpan. Lanjutkan ke foto ${taken + 1}/${selectedPhotoCount}.`, 'LANJUT');
         }
     } catch (error) {
         console.error('Gagal mengambil foto', error);
@@ -591,11 +349,10 @@ async function captureSequence() {
     captureSequenceInProgress = true;
     updateCaptureProgress();
     try {
-        while (selectedMode === 'dual'
-            ? capturedPhotos.length < getRequiredPhotoCount()
-            : getSessionPhotos().length < getRequiredPhotoCount()) {
+        while (getSessionPhotos().length < selectedPhotoCount) {
+            const before = capturedPhotos.length;
             await capturePhoto();
-            if (selectedMode === 'dual' && !dataConnection?.open) break;
+            if (capturedPhotos.length === before) break;
         }
     } finally {
         captureSequenceInProgress = false;
@@ -603,51 +360,86 @@ async function captureSequence() {
     }
 }
 
-function setPhotoCount(count) {
-    selectedPhotoCount = count;
-    photoCountSelect.value = String(count);
-}
-
-function resetPhoto(notifyPartner = true) {
-    if (notifyPartner && selectedMode === 'dual' && dataConnection?.open) {
-        dataConnection.send({ type: 'reset', count: selectedPhotoCount });
-    }
-    dualRenderToken += 1;
+function resetPhoto() {
+    renderToken += 1;
     capturedPhotos = [];
-    remotePhotos = [];
-    downloadBtn.disabled = false;
-    resultBadge.textContent = 'SELESAI';
+    downloadBtn.disabled = true;
     resultImage.removeAttribute('src');
     resultSection.classList.add('hidden');
-    setCameraMessage('Kamera aktif. Siap menangkap momen.', 'AKTIF');
+    setCameraMessage(stream ? 'Kamera aktif. Siap menangkap momen.' : 'Tekan "Mulai Kamera" untuk memulai.', stream ? 'AKTIF' : 'SIAP');
     updateCaptureProgress();
 }
 
+// ---------- unduh ----------
+
+function showSaveOverlay() {
+    if (!lastResult) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+        saveOverlayImage.src = reader.result;
+        saveOverlay.classList.remove('hidden');
+    };
+    reader.readAsDataURL(lastResult.blob);
+}
+
+async function downloadResult() {
+    if (!lastResult) return;
+    const fileName = `photobooth-${Date.now()}.jpg`;
+
+    // HP/tablet: buka menu bagikan bawaan supaya bisa "Simpan Gambar" ke galeri.
+    if (isTouchDevice && typeof File === 'function' && navigator.canShare) {
+        const file = new File([lastResult.blob], fileName, { type: 'image/jpeg' });
+        if (navigator.canShare({ files: [file] })) {
+            try {
+                await navigator.share({ files: [file], title: 'Foto Photobooth' });
+                return;
+            } catch (error) {
+                if (error.name === 'AbortError') return;
+            }
+        }
+    }
+
+    // Browser di dalam aplikasi (Instagram, WhatsApp, dll.) biasanya tidak bisa mengunduh.
+    if (isInAppBrowser) {
+        showSaveOverlay();
+        return;
+    }
+
+    const link = document.createElement('a');
+    link.href = lastResult.url;
+    link.download = fileName;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    if (isTouchDevice) downloadHint.classList.remove('hidden');
+}
+
+// ---------- event ----------
+
 startCameraBtn.addEventListener('click', startCamera);
 captureBtn.addEventListener('click', captureSequence);
-retakeBtn.addEventListener('click', () => resetPhoto());
-newPhotoBtn.addEventListener('click', () => resetPhoto());
+retakeBtn.addEventListener('click', resetPhoto);
+newPhotoBtn.addEventListener('click', resetPhoto);
+downloadBtn.addEventListener('click', downloadResult);
+closeSaveOverlayBtn.addEventListener('click', () => saveOverlay.classList.add('hidden'));
+
 photoCountSelect.addEventListener('change', () => {
     selectedPhotoCount = Number(photoCountSelect.value);
     resetPhoto();
     setCameraMessage(`Jumlah foto diubah menjadi ${selectedPhotoCount}. Siap mengambil ulang.`, 'SIAP');
 });
+
 switchCameraBtn.addEventListener('click', () => {
     facingMode = facingMode === 'user' ? 'environment' : 'user';
     startCamera();
 });
+
 mirrorToggle.addEventListener('change', () => {
     camera.style.transform = mirrorToggle.checked ? 'scaleX(-1)' : 'none';
 });
-downloadBtn.addEventListener('click', () => {
-    if (!resultImage.src) return;
-    const link = document.createElement('a');
-    link.href = resultImage.src;
-    link.download = `photobooth-${Date.now()}.png`;
-    link.click();
-});
 
-templateButtons.forEach(button => button.addEventListener('click', async () => {
+templateButtons.forEach(button => button.addEventListener('click', () => {
     templateButtons.forEach(item => item.classList.remove('active'));
     button.classList.add('active');
     selectedTemplate = button.dataset.template;
@@ -656,53 +448,12 @@ templateButtons.forEach(button => button.addEventListener('click', async () => {
         templateBackgroundInput.value = colors.background;
         templateForegroundInput.value = colors.foreground;
     }
-    updateCaptureProgress();
-    await renderResultIfReady();
+    renderTextFields();
+    scheduleResultRender(0);
 }));
 
-[templateTitleInput, templateDateInput, templateBackgroundInput, templateForegroundInput]
-    .forEach(input => input.addEventListener('input', renderResultIfReady));
-[templateTitleInput, templateDateInput]
-    .forEach(input => input.addEventListener('input', scheduleTemplatePreviews));
-
-modeButtons.forEach(button => button.addEventListener('click', () => {
-    modeButtons.forEach(item => item.classList.remove('active'));
-    button.classList.add('active');
-    const previousMode = selectedMode;
-    selectedMode = button.dataset.mode;
-    document.body.classList.toggle('dual-mode', selectedMode === 'dual');
-    resultSection.classList.toggle('duo-result', selectedMode === 'dual');
-    if (selectedMode === 'dual' && previousMode !== 'dual') {
-        document.querySelector('[data-template="duo"]')?.click();
-    }
-    roomPanel.classList.toggle('hidden', selectedMode !== 'dual');
-    if (selectedMode === 'single') {
-        remoteCamera.classList.add('hidden');
-        setRoomStatus('Buat ruang atau masukkan kode teman. Satu klik capture untuk kalian berdua.', false);
-    }
-    setCameraMessage(selectedMode === 'dual' ? 'Mode dua perangkat aktif. Ambil foto kamu, lalu gabungkan foto pasangan.' : 'Kamera aktif. Siap menangkap momen.', 'AKTIF');
-    updateCaptureProgress();
-}));
-
-createRoomBtn.addEventListener('click', createRoom);
-joinRoomBtn.addEventListener('click', joinRoom);
-roomCodeInput.addEventListener('input', event => {
-    event.target.value = event.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase();
-});
-copyRoomBtn.addEventListener('click', async () => {
-    await navigator.clipboard?.writeText(activeRoomCode);
-    copyRoomBtn.textContent = 'Tersalin';
-    setTimeout(() => { copyRoomBtn.textContent = 'Salin'; }, 1400);
-});
-
-muteAudioBtn.addEventListener('click', () => {
-    const audioTracks = stream?.getAudioTracks() || [];
-    if (!audioTracks.length) return;
-    const enabled = !audioTracks[0].enabled;
-    audioTracks.forEach(track => { track.enabled = enabled; });
-    muteAudioBtn.textContent = enabled ? 'Matikan Suara' : 'Nyalakan Suara';
-    muteAudioBtn.classList.toggle('audio-muted', !enabled);
-});
+[templateBackgroundInput, templateForegroundInput]
+    .forEach(input => input.addEventListener('input', () => scheduleResultRender()));
 
 partnerPhotoInput.addEventListener('change', event => {
     const file = event.target.files[0];
@@ -713,7 +464,7 @@ partnerPhotoInput.addEventListener('change', event => {
         uploadStatus.textContent = `${file.name} siap digabungkan`;
         removePartnerBtn.disabled = false;
         updateCaptureProgress();
-        if (getSessionPhotos().length >= getRequiredPhotoCount()) resultImage.src = await composePhotos(getSessionPhotos());
+        if (await renderResult().catch(() => false)) resultSection.classList.remove('hidden');
     };
     reader.readAsDataURL(file);
 });
@@ -721,13 +472,18 @@ partnerPhotoInput.addEventListener('change', event => {
 removePartnerBtn.addEventListener('click', () => {
     partnerPhoto = null;
     partnerPhotoInput.value = '';
-    uploadStatus.textContent = 'Belum ada foto pasangan';
+    uploadStatus.textContent = 'Belum ada foto dari galeri';
     removePartnerBtn.disabled = true;
     resultSection.classList.add('hidden');
     updateCaptureProgress();
-    setCameraMessage('Foto pasangan dihapus. Kamu bisa mengambil foto sendiri.', 'AKTIF');
+    setCameraMessage('Foto galeri dihapus.', stream ? 'AKTIF' : 'SIAP');
 });
 
-templateDateInput.value = new Date().toLocaleDateString('id-ID');
+// ---------- mulai ----------
+
+downloadBtn.disabled = true;
+buildFilterGrid();
+applyCameraFilter();
+renderTextFields();
 updateCaptureProgress();
 renderTemplatePreviews();
