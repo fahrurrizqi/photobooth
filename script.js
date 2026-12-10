@@ -272,28 +272,20 @@ function drawTemplateDecoration(context, template, width, height, foreground) {
         context.font = '700 30px DM Sans, sans-serif';
         context.fillText('✦', 25, 42);
         context.fillText('✦', width - 50, height - 35);
-        context.font = '700 15px DM Sans, sans-serif';
-        context.fillText('GOOD VIBES', 28, height - 58);
     }
     if (template === 'floral') {
         context.font = '30px serif';
         context.fillText('✿', 23, 42);
         context.fillText('❀', width - 52, height - 35);
-        context.font = '700 15px DM Sans, sans-serif';
-        context.fillText('HAPPY DAY', width / 2, height - 58);
     }
     if (template === 'retro') {
         context.lineWidth = 3;
         context.strokeRect(22, 22, width - 44, height - 44);
-        context.font = '700 15px DM Sans, sans-serif';
-        context.fillText('MEMORIES', width / 2, height - 58);
     }
     if (template === 'collage') {
         context.font = '700 30px DM Sans, sans-serif';
         context.fillText('♥', 25, 42);
         context.fillText('★', width - 54, 42);
-        context.font = '700 15px DM Sans, sans-serif';
-        context.fillText('OUR DAY', width / 2, height - 58);
     }
     if (template === 'analog') {
         context.globalAlpha = 0.18;
@@ -305,11 +297,12 @@ function drawTemplateDecoration(context, template, width, height, foreground) {
         context.strokeStyle = '#b49a62';
         context.lineWidth = 8;
         context.strokeRect(22, 22, width - 44, height - 44);
-        context.font = '700 18px DM Sans, sans-serif';
+        context.fillStyle = foreground;
+        context.font = '700 16px DM Sans, sans-serif';
         context.textAlign = 'left';
-        context.fillText('TV ANALOG', 36, 34);
+        context.fillText('TV ANALOG', 40, height - 36);
         context.textAlign = 'right';
-        context.fillText('CH 04', width - 36, 34);
+        context.fillText('CH 04', width - 40, height - 36);
     }
     context.restore();
 }
@@ -423,9 +416,9 @@ function renderTemplate(images, resolve) {
         context.restore();
     });
     const label = hasPair ? 'KITA BERDUA' : getTemplateLabel();
-    if (!title && !date) addText(context, label, width / 2, height - 58, 24, foreground);
+    addText(context, label, width / 2, height - 58, title || date ? 15 : 24, foreground);
     if (selectedTemplate === 'polaroid') addText(context, 'PHOTOBOOTH', width / 2, height - 20, 12, '#8b877e');
-        drawTemplateDecoration(context, selectedTemplate, width, height, foreground);
+    drawTemplateDecoration(context, selectedTemplate, width, height, foreground);
     resolve(canvas.toDataURL('image/png'));
 }
 
