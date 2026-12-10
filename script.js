@@ -367,7 +367,7 @@ async function renderDualResultIfReady() {
 
 function renderTemplate(images, resolve) {
     const width = ['film', 'pastel', 'floral', 'retro', 'analog'].includes(selectedTemplate) ? 720 : 900;
-    const hasPair = images.length > 1;
+    const hasPair = selectedMode === 'dual' || Boolean(partnerPhoto);
     const slotGap = ['film', 'retro'].includes(selectedTemplate) ? 18 : 28;
     const title = templateTitleInput.value.trim();
     const date = templateDateInput.value.trim();
