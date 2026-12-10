@@ -641,4 +641,5 @@ removePartnerBtn.addEventListener('click', () => {
     setCameraMessage('Foto pasangan dihapus. Kamu bisa mengambil foto sendiri.', 'AKTIF');
 });
 
+templateDateInput.value = new Date().toLocaleDateString('id-ID');
 updateCaptureProgress();
