@@ -14,6 +14,8 @@ const resultSection = document.getElementById('resultSection');
 const resultImage = document.getElementById('resultImage');
 const downloadBtn = document.getElementById('downloadBtn');
 const downloadHint = document.getElementById('downloadHint');
+const downloadGifBtn = document.getElementById('downloadGifBtn');
+const downloadMotionBtn = document.getElementById('downloadMotionBtn');
 const newPhotoBtn = document.getElementById('newPhotoBtn');
 const timerSelect = document.getElementById('timerSelect');
 const photoCountSelect = document.getElementById('photoCountSelect');
@@ -59,6 +61,9 @@ let captureSequenceInProgress = false;
 let sharedTexts = { title: 'solace', date: new Date().toLocaleDateString('id-ID') };
 const frameTexts = {};
 let lastResult = null;
+let lastMotion = null;
+let motionChunks = [];
+let motionRecorder = null;
 let renderToken = 0;
 let previewTimer = null;
 let resultTimer = null;
@@ -284,6 +289,7 @@ async function renderResult() {
     lastResult = { blob, url: URL.createObjectURL(blob) };
     resultImage.src = lastResult.url;
     downloadBtn.disabled = false;
+    downloadGifBtn.disabled = getSessionPhotos().length === 0;
     return true;
 }
 
@@ -317,12 +323,30 @@ async function capturePhoto() {
     captureInProgress = true;
     captureBtn.disabled = true;
     try {
+        motionChunks = [];
+        if (typeof MediaRecorder !== 'undefined' && stream?.getVideoTracks().length) {
+            try {
+                motionRecorder = new MediaRecorder(stream);
+                motionRecorder.ondataavailable = event => { if (event.data.size) motionChunks.push(event.data); };
+                motionRecorder.start();
+            } catch { motionRecorder = null; }
+        }
         setCameraMessage('Tahan pose sebentar...', 'MENGAMBIL');
         await runCountdown();
         flash.classList.remove('active');
         void flash.offsetWidth;
         flash.classList.add('active');
         capturedPhotos.push(drawPhoto(camera, canvas));
+        if (motionRecorder?.state === 'recording') {
+            const recorder = motionRecorder;
+            await new Promise(resolve => {
+                recorder.onstop = resolve;
+                setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 900);
+            });
+            const motionBlob = new Blob(motionChunks, { type: recorder.mimeType || 'video/webm' });
+            if (motionBlob.size) { lastMotion = motionBlob; downloadMotionBtn.disabled = false; }
+            motionRecorder = null;
+        }
         retakeBtn.disabled = false;
         const taken = getSessionPhotos().length;
         updateCaptureProgress();
@@ -363,6 +387,10 @@ async function captureSequence() {
 function resetPhoto() {
     renderToken += 1;
     capturedPhotos = [];
+    lastMotion = null;
+    motionChunks = [];
+    downloadMotionBtn.disabled = true;
+    downloadGifBtn.disabled = true;
     downloadBtn.disabled = true;
     resultImage.removeAttribute('src');
     resultSection.classList.add('hidden');
@@ -415,6 +443,67 @@ async function downloadResult() {
     if (isTouchDevice) downloadHint.classList.remove('hidden');
 }
 
+function encodeGif(frames, width, height, delay = 45) {
+    const bytes = [];
+    const push = (...values) => bytes.push(...values);
+    const word = value => push(value & 255, value >> 8);
+    const text = value => [...value].forEach(char => push(char.charCodeAt(0)));
+    text('GIF89a'); word(width); word(height); push(0xf7, 0, 0);
+    for (let i = 0; i < 256; i++) push(((i >> 5) & 7) * 255 / 7, ((i >> 2) & 7) * 255 / 7, (i & 3) * 255 / 3);
+    frames.forEach(frame => {
+        push(0x21, 0xf9, 4, 0); word(delay); push(0, 0, 0x2c); word(0); word(0); word(width); word(height); push(0, 8);
+        const pixels = frame;
+        const out = [];
+        let bitBuffer = 0, bitCount = 0;
+        const emit = code => { bitBuffer |= code << bitCount; bitCount += 9; while (bitCount >= 8) { out.push(bitBuffer & 255); bitBuffer >>= 8; bitCount -= 8; } };
+        let dict = new Map(); let next = 258;
+        emit(256);
+        let prefix = pixels[0];
+        for (let i = 1; i < pixels.length; i++) {
+            const pixel = pixels[i]; const key = `${prefix},${pixel}`;
+            if (dict.has(key)) prefix = dict.get(key);
+            else {
+                emit(prefix);
+                if (next < 512) dict.set(key, next++);
+                else { emit(256); dict = new Map(); next = 258; }
+                prefix = pixel;
+            }
+        }
+        emit(prefix); emit(257); if (bitCount) out.push(bitBuffer & 255);
+        for (let i = 0; i < out.length; i += 255) { const part = out.slice(i, i + 255); push(part.length, ...part); }
+        push(0);
+    });
+    push(0x3b);
+    return new Blob([new Uint8Array(bytes)], { type: 'image/gif' });
+}
+
+async function downloadGif() {
+    const photos = getSessionPhotos().slice(0, selectedPhotoCount);
+    if (!photos.length) return;
+    await FrameStudio.loadFonts();
+    const frames = [];
+    const width = 320;
+    let outputHeight = 0;
+    for (const photo of photos) {
+        const composed = await composePhotos([photo]);
+        const scaled = document.createElement('canvas'); scaled.width = width; scaled.height = Math.round(width * composed.height / composed.width);
+        outputHeight = scaled.height;
+        scaled.getContext('2d').drawImage(composed, 0, 0, scaled.width, scaled.height);
+        const rgba = scaled.getContext('2d').getImageData(0, 0, width, scaled.height).data;
+        const indexed = new Uint8Array(width * scaled.height);
+        for (let i = 0, p = 0; i < rgba.length; i += 4, p++) indexed[p] = (rgba[i] >> 5) * 32 + (rgba[i + 1] >> 5) * 4 + (rgba[i + 2] >> 6);
+        frames.push(indexed);
+        if (photos.length === 1) frames.push(indexed);
+    }
+    const blob = encodeGif(frames, width, outputHeight);
+    const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `photobooth-${Date.now()}.gif`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadMotion() {
+    if (!lastMotion) return;
+    const url = URL.createObjectURL(lastMotion); const link = document.createElement('a'); link.href = url; link.download = `photobooth-motion-${Date.now()}.webm`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // ---------- event ----------
 
 startCameraBtn.addEventListener('click', startCamera);
@@ -422,6 +511,8 @@ captureBtn.addEventListener('click', captureSequence);
 retakeBtn.addEventListener('click', resetPhoto);
 newPhotoBtn.addEventListener('click', resetPhoto);
 downloadBtn.addEventListener('click', downloadResult);
+downloadGifBtn.addEventListener('click', () => downloadGif().catch(error => console.error('GIF gagal dibuat', error)));
+downloadMotionBtn.addEventListener('click', downloadMotion);
 closeSaveOverlayBtn.addEventListener('click', () => saveOverlay.classList.add('hidden'));
 
 photoCountSelect.addEventListener('change', () => {
